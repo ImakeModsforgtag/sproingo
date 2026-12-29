@@ -56,7 +56,7 @@ const SHARED = { cream: lam('#fff0cf'), eye: lam('#fff', { map: eyeTex }), dark:
 
 // Join parts that share a material, so phones have far less to draw. Shapes are only joined once.
 const joined = new Map();
-function joinParts(group, key) {
+export function joinParts(group, key) {
   const parts = group.children.filter(m => m.isMesh), mats = [...new Set(parts.map(m => m.material))];
   mats.forEach((mat, i) => {
     const id = key + i;

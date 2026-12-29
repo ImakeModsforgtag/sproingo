@@ -64,3 +64,19 @@ h1{margin:0;font-size:clamp(44px,13vw,72px);line-height:.95;letter-spacing:-.03e
 #mod label{display:block;margin-top:6px}
 #mod select{margin-bottom:6px}
 #mod p{margin:8px 0;color:var(--sun)}
+#modes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#modes button[aria-pressed=true],#guns button[aria-pressed=true]{box-shadow:0 0 0 3px var(--cream)}
+#modes button[aria-pressed=true]{background:var(--mint);color:var(--night)}
+#bar{position:absolute;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:8px;align-items:center}
+#gunName{position:absolute;bottom:52px;left:0;font-size:14px;white-space:nowrap;text-shadow:0 1px 4px #000}
+#guns{display:flex;gap:8px}
+#hud #guns button{width:46px;height:46px;padding:0;background:var(--c);color:var(--night)}
+#spawner{position:absolute;left:50%;bottom:calc(92px + env(safe-area-inset-bottom));transform:translateX(-50%);display:grid;grid-template-columns:repeat(4,1fr);gap:6px;width:min(520px,calc(100% - 24px));padding:10px;border-radius:14px;background:#251640f2;pointer-events:auto;z-index:2}
+#hud #spawner button{font-size:13px;padding:4px}
+.box #help{bottom:96px;font-size:13px}
+#hud #tFire{width:84px;height:84px;right:calc(22px + env(safe-area-inset-right));bottom:calc(128px + env(safe-area-inset-bottom));background:var(--coral)}
+@media(max-width:700px){.box #bar{bottom:calc(228px + env(safe-area-inset-bottom))}#spawner{grid-template-columns:repeat(2,1fr);bottom:calc(306px + env(safe-area-inset-bottom))}}
+.box #cross{width:26px;height:26px;margin:-13px;background:none;border:3px solid #fff;box-shadow:0 0 0 1px #251640aa,inset 0 0 0 1px #251640aa;opacity:.85}
+.box #cross::after{content:'';position:absolute;left:8px;top:8px;width:4px;height:4px;border-radius:50%;background:#fff}
+.who{gap:10px;font-size:16px}
+#name{flex:1;min-width:0;background:var(--cream);color:var(--night);padding:0 12px;font-size:18px;user-select:text;-webkit-user-select:text}

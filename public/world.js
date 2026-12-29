@@ -41,7 +41,7 @@ function buildMap() {
   // Plank bridges from the middle mushroom out to two rock towers
   for (const s of [1, -1]) {
     box(s * 15.5, 0, 20, 1.8, 8.5, 8.9, 'plank');
-    cyl(s * 26.5, 0, 2.4, 0, 8.9, 'rock');
+    cyl(s * 26.5, 0, 2.4, 0, 8.84, 'rock');
   }
   // Crystals to climb and dodge around
   for (let i = 0; i < 10; i++) {

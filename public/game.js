@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createSandbox } from './sandbox-view.js';
 import { createMod } from './mod.js';
 import { makeGecko } from './gecko.js';
 import { cyls, caps, boxes, ARENA, RIM_TOP, HALF, newBody, step, findWall, solidAt } from './world.js';
@@ -111,7 +112,12 @@ class Critter {
     const g = makeGecko(this.base); this.root = g.root; this.head = g.head; this.tail = g.tail; this.arms = g.arms; this.skins = g.skins; this.bulbMat = g.tip;
     scene.add(this.root);
     this.blob = new THREE.Mesh(G.blob, MAT.blob); this.blob.rotation.x = -Math.PI / 2; scene.add(this.blob);
-    if (!mine) { this.tag = label(name); this.root.add(this.tag); }
+    if (!mine) this.rename(name);
+  }
+  rename(name) {
+    if (this.shown === name) return; this.shown = name;
+    if (this.tag) { this.root.remove(this.tag); this.tag.material.map.dispose(); this.tag.material.dispose(); }
+    this.tag = label(name); this.root.add(this.tag);
   }
   setIt(on) {
     this.it = on; for (const m of this.skins) { m.color.set(on ? '#ffd15c' : this.base); m.emissive.set(on ? '#b04c0c' : '#000'); } this.bulbMat.emissive.set(on ? '#ff5a2c' : '#000');
@@ -137,9 +143,10 @@ class Critter {
       else if (ground) tmp.set(a.side * (0.72 - 0.1 * run), -0.42 + Math.max(0, s) * 0.55 * run, 0.12 + c * 0.75 * run);
       else tmp.set(a.side * 0.95, 0.45 + s * 0.08, 0.25);
       if (firstPerson && !climb) { tmp.y += 0.3; tmp.z += 0.95; tmp.x *= 0.85; }
+      if (this.gun && a.side < 0 && !climb) tmp.set(firstPerson ? -0.4 : -0.95, firstPerson ? 0.12 : 0.1, firstPerson ? 0.75 : 0.35);
       a.at.lerp(tmp, Math.min(1, dt * 18)); a.mitt.position.copy(a.at);
       a.coil.position.set(a.side * (firstPerson ? 0.5 : 0.34), firstPerson ? -0.2 : 0.02 + this.head.position.y, 0.05);
-      const len = Math.max(0.1, a.coil.position.distanceTo(a.at)); a.coil.scale.set(1, 1, len); a.mitt.rotation.x = climb ? -1.35 : ground ? 0.1 : -0.6;
+      const len = Math.max(0.1, a.coil.position.distanceTo(a.at)); a.coil.scale.set(1, 1, len); a.mitt.rotation.x = climb ? -1.35 : this.gun && a.side < 0 ? -pitch - (firstPerson ? 0 : 0.08) : ground ? 0.1 : -0.6;
       r.updateMatrixWorld(); a.coil.lookAt(tmp2.copy(a.at).applyMatrix4(r.matrixWorld));
     }
     let fy = 0; for (const c of caps) if (y - HALF > c.y - 0.2 && c.y > fy && (x - c.x) ** 2 + (z - c.z) ** 2 < c.r ** 2) fy = c.y;
@@ -158,6 +165,10 @@ function beep(f0, f1, t, type = 'sine', vol = 0.12, delay = 0) {
   o.type = type; o.frequency.setValueAtTime(f0, n); o.frequency.exponentialRampToValueAtTime(f1, n + t); g.gain.setValueAtTime(vol, n); g.gain.exponentialRampToValueAtTime(0.001, n + t);
   o.connect(g).connect(ac.destination); o.start(n); o.stop(n + t);
 }
+function noise(vol) {
+  if (!ac || muted) return; const n = ac.sampleRate * 0.7 | 0, b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 3;
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = b; f.type = 'lowpass'; f.frequency.value = 700; g.gain.value = vol; s.connect(f).connect(g).connect(ac.destination); s.start(); beep(110, 35, 0.5, 'sine', vol);
+}
 const sfx = { jump: () => beep(240, 520, 0.14), bounce: () => { beep(140, 900, 0.35, 'triangle', 0.18); beep(280, 1300, 0.3, 'sine', 0.06, 0.04); }, grab: () => beep(180, 120, 0.07, 'square', 0.05),
   tag: () => { beep(700, 180, 0.3, 'sawtooth', 0.1); }, got: () => { beep(500, 900, 0.12, 'triangle', 0.16); beep(900, 1400, 0.16, 'triangle', 0.16, 0.1); }, round: () => [392, 523, 659].forEach((f, i) => beep(f, f, 0.18, 'triangle', 0.13, i * 0.13)) };
 
@@ -173,11 +184,12 @@ function big(html, small = '', ms = 2200) { const b = $('big'); b.textContent = 
 function feed(text) { const d = document.createElement('div'); d.textContent = text; $('feed').append(d); while ($('feed').children.length > 3) $('feed').firstChild.remove(); setTimeout(() => d.remove(), 4000); }
 const nameOf = id => id === me.id ? 'You' : roster.get(id)?.name || 'Someone';
 
+let wantBox = false;
 function connect(room) {
   clearTimeout(retryTimer);
   $('status').textContent = 'Connecting... a sleeping server can take about a minute to wake up.';
   const sock = ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
-  sock.onopen = () => sock.send(JSON.stringify({ t: 'join', name: look1.name, color: look1.color, room }));
+  sock.onopen = () => sock.send(JSON.stringify({ t: 'join', name: look1.name, color: look1.color, room, box: wantBox }));
   sock.onmessage = e => { if (ws === sock) onMsg(JSON.parse(e.data)); };
   sock.onclose = e => {
     if (ws !== sock) return; ws = null;
@@ -190,12 +202,14 @@ function connect(room) {
 }
 
 function leave(why) {
-  playing = false; session = null; mod.close(); document.exitPointerLock?.(); for (const o of others.values()) o.critter.remove(); others.clear();
+  playing = false; session = null; mod.close(); sand.enter(false); document.exitPointerLock?.(); for (const o of others.values()) o.critter.remove(); others.clear();
   me.critter?.remove(); me.critter = null; demo.root.visible = demo.blob.visible = true; $('hud').hidden = true; $('menu').hidden = false; $('status').textContent = why;
 }
+const sand = createSandbox({ scene, camera, me, feed, big, beep, noise, send: m => send(m) });
 const send = m => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 const mod = createMod({ me, send, players: () => [...roster].map(([id, r]) => ({ id, name: r.name + (id === me.id ? ' (me)' : r.bot ? ' (bot)' : '') })) });
 
+const setName = n => { look1.name = n; store.set('name', n); $('name').value = n; };
 function onMsg(m) {
   if (m.t === 'no') {
     // After a server restart our old room is gone, so fall back to a fresh one
@@ -203,27 +217,30 @@ function onMsg(m) {
     session = 'refused'; $('status').textContent = m.why; ws.close(); session = null; ws = null; return;
   }
   if (m.t === 'hi') {
-    session = { room: m.room, isPrivate: m.isPrivate }; retry = 0; me.id = m.id; me.body = newBody(...m.pos); me.body.gravMul = m.grav; me.frozen = false; mod.rejoin(); me.yaw = Math.atan2(-m.pos[0], -m.pos[2]);
+    session = { room: m.room, isPrivate: m.isPrivate }; retry = 0; me.id = m.id; if (m.why) { feed(m.why); setName(m.name); } me.body = newBody(...m.pos); me.body.gravMul = m.grav; me.frozen = false; mod.rejoin(); me.yaw = Math.atan2(-m.pos[0], -m.pos[2]);
     for (const o of others.values()) o.critter.remove(); others.clear();
     me.critter?.remove(); me.critter = new Critter(look1.name, look1.color, true); roster = new Map();
     $('btnCode').textContent = 'Room ' + m.room; playing = true; $('menu').hidden = true; $('hud').hidden = false; $('status').textContent = '';
-    showTouch(); resize(); announce(m.mode);
-  } else if (m.t === 'roster') {
+    wantBox = m.box; sand.enter(m.box); showTouch(); resize(); announce(m.mode);
+  } else if (['ents', 'shot', 'boom', 'pop', 'push', 'ko', 'full'].includes(m.t)) sand.message(m, performance.now());
+  else if (m.t === 'roster') {
     roster = new Map(m.ps.map(([id, name, color, bot]) => [id, { name, color, bot }])); mod.refresh();
     for (const [id, o] of others) if (!roster.has(id)) { o.critter.remove(); others.delete(id); }
+    for (const [id, r] of roster) others.get(id)?.critter.rename(r.name + (r.bot ? ' (bot)' : ''));
     for (const [id, r] of roster) if (id !== me.id && !others.has(id)) others.set(id, { critter: new Critter(r.name + (r.bot ? ' (bot)' : ''), r.color, false), snaps: [] });
   } else if (m.t === 'snap') {
     snap = m; const now = performance.now();
     for (const p of m.ps) {
       const it = !!(p[5] & 1);
-      if (p[0] === me.id) { me.it = it; me.critter.size = p[7]; if (me.critter.it !== it) me.critter.setIt(it); continue; }
-      const o = others.get(p[0]); if (!o) continue; o.critter.size = p[7];
+      if (p[0] === me.id) { me.it = it; me.critter.size = p[7]; me.hp = p[8]; sand.arm(me.critter, sand.on ? sand.weapon : -1); if (me.critter.it !== it) me.critter.setIt(it); continue; }
+      const o = others.get(p[0]); if (!o) continue; o.critter.size = p[7]; sand.arm(o.critter, sand.on ? p[9] : -1);
       o.snaps.push({ at: now, x: p[1], y: p[2], z: p[3], r: p[4], f: p[5] }); if (o.snaps.length > 12) o.snaps.shift();
       if (o.critter.it !== it) o.critter.setIt(it); o.critter.root.visible = o.critter.blob.visible = !(p[5] & 8);
     }
     drawHud();
   } else if (m.t === 'tp') { const b = me.body; [b.x, b.y, b.z] = m.p; b.vx = b.vy = b.vz = 0; }
   else if (m.t === 'admin') mod.answer(m.ok);
+  else if (m.t === 'named') { setName(m.name); feed('The room owner changed your name to ' + m.name); }
   else if (m.t === 'world') { me.body.gravMul = m.grav; feed(m.grav < 1 ? 'Low gravity!' : m.grav > 1 ? 'Heavy gravity!' : 'Gravity is back to normal'); }
   else if (m.t === 'fz') { me.frozen = m.on; big(m.on ? 'Frozen!' : 'Unfrozen!', '', 1500); }
   else if (m.t === 'round') announce(m.mode);
@@ -237,7 +254,8 @@ function onMsg(m) {
   }
 }
 function announce(mode) {
-  if (mode === 'classic') big('Hot Glow', 'One player glows. Tag someone to pass it on.', 3500); else big('Glow Spread', 'Everyone tagged joins the glowing team. Last one out wins big.', 3500);
+  if (mode === 'box') big('Sandbox', 'Spawn veggie creatures, then blast, bounce and bubble them.', 3500);
+  else if (mode === 'classic') big('Hot Glow', 'One player glows. Tag someone to pass it on.', 3500); else big('Glow Spread', 'Everyone tagged joins the glowing team. Last one out wins big.', 3500);
   sfx.round();
 }
 let hudT = 0;
@@ -245,6 +263,7 @@ function drawHud() {
   const s = Math.max(0, snap.left); $('clock').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   $('mode').textContent = snap.phase === 'break' ? 'Next round' : snap.mode === 'classic' ? 'Hot Glow' : 'Glow Spread';
   $('role').textContent = me.it ? 'CHASE' : 'RUN'; $('role').className = me.it ? 'it' : '';
+  if (sand.on) { $('mode').textContent = 'Sandbox'; const n = snap.ps.find(p => p[0] === me.id)?.[6] || 0; $('clock').textContent = n + (n === 1 ? ' pop' : ' pops'); $('role').textContent = 'Health ' + me.hp; $('role').className = me.hp < 40 ? 'it' : ''; }
   if (performance.now() - hudT < 400) return; hudT = performance.now();
   $('scores').replaceChildren(...[...snap.ps].sort((a, b) => b[6] - a[6]).map(p => {
     const li = document.createElement('li'), i = document.createElement('i'), b = document.createElement('b'), r = roster.get(p[0]);
@@ -259,17 +278,26 @@ addEventListener('keydown', e => {
   if (!playing || e.target.tagName === 'INPUT') return;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.repeat) return; keys.add(e.code);
-  if (e.code === 'Space') jumpTap = true; if (e.code === 'KeyV') toggleCam(); if (e.code === 'KeyM') toggleMute();
+  if (e.code === 'Space') jumpTap = true; if (e.code === 'KeyV') toggleCam(); if (sand.on) sandKey(e.code); if (e.code === 'KeyM') toggleMute();
 });
-addEventListener('keyup', e => keys.delete(e.code));
-addEventListener('blur', () => { keys.clear(); grabMouse = grabTouch = jumpHeld = false; look.clear(); endStick(); });
+addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'KeyF') sand.hold = false; });
+function sandKey(c) {
+  if (/^Digit[1-4]$/.test(c)) sand.pick(+c[5] - 1); else if (c === 'KeyF') sand.hold = true;
+  else if (c === 'KeyE') { $('spawner').hidden = !$('spawner').hidden; if (!$('spawner').hidden) document.exitPointerLock?.(); }
+  else { const k = ['KeyZ', 'KeyX', 'KeyC', 'KeyT', 'KeyB'].indexOf(c); if (k >= 0) sand.spawn(k); }
+}
+// In the sandbox left click fires and right click grabs. In tag any click grabs.
+addEventListener('mousedown', e => { if (document.pointerLockElement !== canvas) return; if (sand.on && e.button === 0) sand.hold = true; else grabMouse = true; });
+addEventListener('mouseup', e => { if (sand.on && e.button === 0) sand.hold = false; else grabMouse = false; });
+addEventListener('wheel', e => { if (playing && sand.on && !e.target.closest?.('#mod')) sand.pick(sand.weapon + Math.sign(e.deltaY)); }, { passive: true });
+addEventListener('blur', () => { keys.clear(); grabMouse = grabTouch = jumpHeld = sand.hold = false; look.clear(); endStick(); });
 document.addEventListener('mousemove', e => { if (document.pointerLockElement === canvas) turn(e.movementX, e.movementY, 0.0024); });
 document.addEventListener('pointerlockchange', helpText);
 addEventListener('contextmenu', e => { if (playing) e.preventDefault(); });
 addEventListener('gesturestart', e => e.preventDefault());
 
-function showTouch() { $('touch').hidden = !isTouch; $('cross').hidden = isTouch || !me.first; helpText(); }
-function helpText() { const h = $('help'); h.hidden = isTouch || document.pointerLockElement === canvas; h.textContent = 'Click to play. WASD move, mouse look, Space jump, hold click or Shift to grab and climb, V view, Esc frees the mouse'; }
+function showTouch() { $('touch').hidden = !isTouch; $('cross').hidden = !sand.on && (isTouch || !me.first); helpText(); }
+function helpText() { const h = $('help'); h.hidden = isTouch || document.pointerLockElement === canvas; h.textContent = sand.on ? 'Click to play. Click or F fires, 1 to 4 picks a blaster, right click or Shift climbs. Spawn with Z X C T B, or E for the menu' : 'Click to play. WASD move, mouse look, Space jump, hold click or Shift to grab and climb, V view, Esc frees the mouse'; }
 
 canvas.addEventListener('pointerdown', e => {
   if (!playing) return; wake();
@@ -282,8 +310,7 @@ canvas.addEventListener('pointerdown', e => {
     } else look.set(e.pointerId, [e.clientX, e.clientY]);
   } else {
     if (isTouch) { isTouch = false; showTouch(); }
-    if (document.pointerLockElement === canvas) grabMouse = true;
-    else { look.set(e.pointerId, [e.clientX, e.clientY]); try { canvas.requestPointerLock()?.catch?.(() => {}); } catch {} }
+    if (document.pointerLockElement !== canvas) { look.set(e.pointerId, [e.clientX, e.clientY]); try { canvas.requestPointerLock()?.catch?.(() => {}); } catch {} }
   }
 });
 addEventListener('pointermove', e => {
@@ -295,13 +322,14 @@ addEventListener('pointermove', e => {
   }
 });
 function endStick() { stick.id = null; stick.x = stick.y = 0; $('stick').firstElementChild.style.transform = ''; $('stick').removeAttribute('style'); }
-for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, e => { if (e.pointerId === stick.id) endStick(); look.delete(e.pointerId); if (e.pointerType === 'mouse') grabMouse = false; });
+for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, e => { if (e.pointerId === stick.id) endStick(); look.delete(e.pointerId); });
 // The jump and grab buttons also turn the camera if you slide your thumb on them
 function touchButton(el, down, up) {
   el.addEventListener('pointerdown', e => { e.preventDefault(); wake(); el.setPointerCapture(e.pointerId); el.classList.add('down'); look.set(e.pointerId, [e.clientX, e.clientY]); down(); });
   for (const ev of ['pointerup', 'pointercancel']) el.addEventListener(ev, () => { el.classList.remove('down'); up(); });
 }
 touchButton($('tJump'), () => { jumpTap = jumpHeld = true; }, () => { jumpHeld = false; });
+touchButton($('tFire'), () => { sand.hold = true; }, () => { sand.hold = false; });
 touchButton($('tGrab'), () => { grabTouch = true; }, () => { grabTouch = false; });
 
 function toggleCam() { me.first = !me.first; store.set('first', me.first ? '1' : '0'); showTouch(); }
@@ -317,18 +345,21 @@ $('btnCode').onclick = async e => {
 // ------------------------------------------------------------------ menu
 const savedColor = Number(store.get('color')), savedName = store.get('name');
 const look1 = { name: savedName || `${pick(NAME_A)} ${pick(NAME_B)}`, color: savedColor >= 0 && savedColor < 8 ? savedColor : 0 };
-$('name').textContent = look1.name;
-$('dice').onclick = () => { look1.name = `${pick(NAME_A)} ${pick(NAME_B)}`; store.set('name', look1.name); $('name').textContent = look1.name; };
+$('name').value = look1.name;
+$('name').oninput = () => { look1.name = $('name').value.trim(); };
+$('name').onkeydown = e => { if (e.key === 'Enter') $('name').blur(); };
+$('dice').onclick = () => { look1.name = `${pick(NAME_A)} ${pick(NAME_B)}`; store.set('name', look1.name); $('name').value = look1.name; };
 let demo = new Critter('', look1.color, true);
 COLORS.forEach((c, i) => {
   const b = document.createElement('button'); b.style.background = c; b.setAttribute('aria-label', 'Color ' + (i + 1)); b.setAttribute('aria-pressed', i === look1.color);
   b.onclick = () => { look1.color = i; store.set('color', i); [...$('colors').children].forEach((x, k) => x.setAttribute('aria-pressed', k === i)); demo.remove(); demo = new Critter('', i, true); };
   $('colors').append(b);
 });
-function start(room) { wake(); store.set('name', look1.name); session = null; retry = 0; if (ws) { const s = ws; ws = null; s.close(); } connect(room); }
+function start(room) { wake(); $('name').blur(); if (!look1.name) $('dice').click(); store.set('name', look1.name); session = null; retry = 0; if (ws) { const s = ws; ws = null; s.close(); } connect(room); }
 $('play').onclick = () => start('');
 $('make').onclick = () => start('NEW');
 $('joinForm').onsubmit = e => { e.preventDefault(); const c = $('code').value.trim().toUpperCase(); if (c.length === 4) { $('code').blur(); start(c); } else $('status').textContent = 'Room codes are 4 letters.'; };
+for (const b of $('modes').children) b.onclick = () => { wantBox = b.dataset.box === '1'; for (const x of $('modes').children) x.setAttribute('aria-pressed', x === b); };
 const invited = new URLSearchParams(location.search).get('room');
 if (invited && /^[a-z]{4}$/i.test(invited)) { $('code').value = invited.toUpperCase(); $('play').textContent = 'Join room ' + invited.toUpperCase(); $('play').onclick = () => start(invited); }
 
@@ -367,12 +398,13 @@ function frame(now) {
   const b = me.body; acc += dt;
   while (acc >= STEP) {
     acc -= STEP; prev.x = b.x; prev.y = b.y; prev.z = b.z; if (me.fly && !me.frozen) flyStep(b); else step(b, control(), STEP);
+    if (b.y > 38) { b.y = 38; b.vy = Math.min(0, b.vy); }
     if (b.event) { sfx[b.event]?.(); if (b.event === 'bounce') { let n = null, d = 9; for (const q of bouncers) { const e = Math.hypot(q.c.x - b.x, q.c.z - b.z); if (e < d) { d = e; n = q; } } if (n) n.t = 1; } }
   }
   const f = acc / STEP, x = prev.x + (b.x - prev.x) * f, y = prev.y + (b.y - prev.y) * f, z = prev.z + (b.z - prev.z) * f;
   // Face the wall while climbing, otherwise face where you look
   const face = b.cling && !me.first ? Math.atan2(-b.cling.nx, -b.cling.nz) : me.yaw;
-  me.critter.update(dt, x, y, z, face, !!b.cling, b.ground, me.first);
+  me.critter.update(dt, x, y, z, face, !!b.cling, b.ground, me.first, me.pitch);
 
   sendT += dt;
   if (sendT > 0.05 && ws?.readyState === 1) { sendT = 0; ws.send(JSON.stringify({ t: 'm', p: [+b.x.toFixed(2), +b.y.toFixed(2), +b.z.toFixed(2)], r: +(face % (Math.PI * 2)).toFixed(2), f: (b.cling ? 2 : 0) | (b.ground ? 4 : 0) })); }
@@ -385,7 +417,7 @@ function frame(now) {
     const ox = p.x + (q.x - p.x) * k, oy = p.y + (q.y - p.y) * k, oz = p.z + (q.z - p.z) * k;
     if (o.critter.root.visible) { o.critter.update(dt, ox, oy, oz, q.r, !!(q.f & 2), !!(q.f & 4), false); if (o.critter.it && !me.it) near = Math.min(near, Math.hypot(ox - x, oy - y, oz - z)); }
   }
-  $('danger').style.opacity = snap?.phase === 'play' ? Math.max(0, 1 - near / 11) * 0.8 : 0;
+  $('danger').style.opacity = sand.on ? Math.max(0, 1 - (me.hp ?? 100) / 70) : snap?.phase === 'play' ? Math.max(0, 1 - near / 11) * 0.8 : 0;
 
   // Camera
   const cp = Math.cos(me.pitch), dx = Math.sin(me.yaw) * cp, dy = Math.sin(me.pitch), dz = Math.cos(me.yaw) * cp;
@@ -397,7 +429,8 @@ function frame(now) {
   }
   if (me.first) me.critter.root.visible = true;
   camera.lookAt(camera.position.x + dx, camera.position.y + dy, camera.position.z + dz);
+  camera.updateMatrixWorld(); sand.frame(dt, now, isTouch); if (sand.on) sand.shakeCam(dt);
   renderer.render(scene, camera);
 }
 requestAnimationFrame(frame);
-if (location.hostname === 'localhost') window.__sproingo = { me, others, get snap() { return snap; }, renderer };
+if (location.hostname === 'localhost') window.__sproingo = { me, sand, others, get snap() { return snap; }, renderer };

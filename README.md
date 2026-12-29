@@ -62,12 +62,29 @@ Pick a password with 8 or more characters. Never put it in the code or on GitHub
 
 In a game, press the ` key (left of 1), or tap the round clock 5 times on a phone, then type the password.
 
-## Modes (they take turns)
+## Sandbox
+
+Pick Sandbox on the menu, then play with everyone or make a private room.
+
+| | PC | Phone |
+|---|---|---|
+| Fire | Left click or F | FIRE |
+| Climb | Right click or Shift | GRAB |
+| Pick a blaster | 1 to 4, or mouse wheel | Colored buttons |
+| Spawn | Z Turnling, X Grumproot, C Fizzgourd, T Big Beet, B Boomberries, E menu | Spawn |
+
+Your blasts launch friends but never hurt them. Change the numbers in `public/arsenal.js`.
+
+## Tag modes (they take turns)
 
 * **Hot Glow:** one player glows. Tag someone to pass it on.
 * **Glow Spread:** everyone tagged joins the glowing team.
 
 You earn 1 point for every second you are not glowing, and 10 for each tag.
+
+## Names
+
+Players type their own name, up to 14 characters. `names.js` blocks rude names and long numbers. No filter catches everything, so the mod menu also has Reset name.
 
 ## Easy things to change
 

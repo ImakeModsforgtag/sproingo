@@ -5,6 +5,8 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { checkName, randomName, uniqueName } from './names.js';
+import { Sandbox } from './sandbox.js';
 import { newBody, spawnPoint, step, findWall, ARENA, HALF } from './public/world.js';
 
 // ---- Settings you can change ----
@@ -41,26 +43,19 @@ const server = http.createServer(async (req, res) => {
   } catch { res.writeHead(404).end('Not found'); }
 });
 
-// Names are built from two lists, so nobody can type anything rude.
-const NAME_A = ['Bouncy', 'Zippy', 'Wobbly', 'Sneaky', 'Turbo', 'Fuzzy', 'Mighty', 'Loopy', 'Cosmic', 'Sleepy', 'Jumpy', 'Silly'];
-const NAME_B = ['Noodle', 'Pickle', 'Waffle', 'Button', 'Biscuit', 'Comet', 'Pebble', 'Muffin', 'Rocket', 'Sprout', 'Nugget', 'Turnip'];
 const rand = n => Math.floor(Math.random() * n);
-const cleanName = n => {
-  const [a, b, extra] = String(n).split(' ');
-  return !extra && NAME_A.includes(a) && NAME_B.includes(b) ? `${a} ${b}` : `${NAME_A[rand(12)]} ${NAME_B[rand(12)]}`;
-};
-
 const rooms = new Map();
 let nextId = 1;
 
 class Room {
-  constructor(code, isPrivate) {
+  constructor(code, isPrivate, box) {
     this.code = code; this.isPrivate = isPrivate;
     this.players = new Map();
-    this.fill = FILL_TO; this.grav = 1;
+    this.fill = box ? 0 : FILL_TO; this.grav = 1;
     this.mode = 'spread'; this.phase = 'break'; this.left = 0; this.tick = 0;
-    this.startRound();
+    if (box) { this.mode = this.phase = 'box'; this.box = new Sandbox(this); } else this.startRound();
   }
+  names() { return [...this.players.values()].map(p => p.name); }
   humans() { return [...this.players.values()].filter(p => !p.bot); }
   send(msg) { const m = JSON.stringify(msg); for (const p of this.players.values()) if (p.ws?.readyState === 1) p.ws.send(m); }
 
@@ -79,7 +74,7 @@ class Room {
     let extra = this.players.size - this.fill;
     for (const b of bots) { if (extra-- <= 0) break; this.players.delete(b.id); }
     while (this.players.size < this.fill) {
-      const b = makePlayer(null, cleanName(''), rand(8), true);
+      const b = makePlayer(null, uniqueName(randomName(), this.names()), rand(8), true);
       this.players.set(b.id, b);
     }
     this.ensureIt();
@@ -98,6 +93,7 @@ class Room {
   }
   // Everything the mod menu can do. Only called for a connection that gave the right password.
   admin(me, m) {
+    if (this.box && (m.do === 'mode' || m.do === 'bots')) return;
     const p = this.players.get(m.id) || me, now = Date.now(), v = Number(m.v) || 0;
     const move = (who, to) => {
       const y = to.b.y + 0.3, a = Math.random() * 6.28;
@@ -114,6 +110,7 @@ class Room {
         p.it = false; const rest = [...this.players.values()].filter(o => o !== p && !o.away);
         if (rest.length && !rest.some(o => o.it)) this.makeIt(rest[rand(rest.length)], null, now);
       } break;
+      case 'rename': p.name = uniqueName(randomName(), this.names()); p.ws?.send(JSON.stringify({ t: 'named', name: p.name })); this.sendRoster(); break;
       case 'goto': if (p !== me) move(me, p); break;
       case 'bring': if (p !== me) move(p, me); break;
       case 'freeze': if (p !== me) { p.frozen = !p.frozen; p.ws?.send(JSON.stringify({ t: 'fz', on: p.frozen })); } break;
@@ -144,7 +141,8 @@ class Room {
   update(dt) {
     const now = Date.now(), all = [...this.players.values()];
     this.left -= dt;
-    if (this.phase === 'break') { if (this.left <= 0) this.startRound(); }
+    if (this.box) this.box.update(dt);
+    else if (this.phase === 'break') { if (this.left <= 0) this.startRound(); }
     else {
       for (const p of all) {
         const away = !p.bot && now - p.lastMove > 5000;   // phone locked or tab hidden
@@ -159,7 +157,7 @@ class Room {
     this.send({
       t: 'snap', left: Math.max(0, Math.ceil(this.left)), phase: this.phase, mode: this.mode,
       ps: all.map(p => [p.id, +p.b.x.toFixed(2), +p.b.y.toFixed(2), +p.b.z.toFixed(2), +p.yaw.toFixed(2),
-        (p.it ? 1 : 0) | (p.climb ? 2 : 0) | (p.ground ? 4 : 0) | (p.away ? 8 : 0), Math.round(p.score), p.size])
+        (p.it ? 1 : 0) | (p.climb ? 2 : 0) | (p.ground ? 4 : 0) | (p.away ? 8 : 0), Math.round(p.score), p.size, Math.ceil(p.hp), p.weapon])
     });
   }
   checkTags(all, now) {
@@ -180,7 +178,7 @@ class Room {
 function makePlayer(ws, name, color, bot) {
   const [x, y, z] = spawnPoint();
   return { id: nextId++, ws, name, color, bot, b: newBody(x, y, z), yaw: 0, it: false, score: 0, tags: 0,
-    freezeTag: 0, lastBy: 0, size: 1, safe: false, frozen: false, admin: false, freePass: 0, away: false, climb: false, ground: true, lastMove: Date.now(), budget: 40, budgetAt: Date.now(),
+    freezeTag: 0, lastBy: 0, size: 1, hp: 100, weapon: 0, safe: false, frozen: false, admin: false, freePass: 0, away: false, climb: false, ground: true, lastMove: Date.now(), budget: 40, budgetAt: Date.now(),
     ai: { wx: 0, wz: 0, wanderT: 0, stuck: 0, side: 1, sideT: 0, skill: 0.78 + Math.random() * 0.14 } };
 }
 
@@ -232,18 +230,18 @@ const wss = new WebSocketServer({ server, maxPayload: 1024 });
 const CODE = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 function newCode() { let c; do { c = Array.from({ length: 4 }, () => CODE[rand(CODE.length)]).join(''); } while (rooms.has(c)); return c; }
 
-function findRoom(want) {
+function findRoom(want, box) {
   const code = String(want || '').toUpperCase();
-  if (code === 'NEW') return rooms.size < MAX_ROOMS ? openRoom(newCode(), true) : 'The server is full. Try again soon.';
+  if (code === 'NEW') return rooms.size < MAX_ROOMS ? openRoom(newCode(), true, box) : 'The server is full. Try again soon.';
   if (code) {
     const r = rooms.get(code);
     if (!r) return `Room ${code.replace(/[^A-Z]/g, '').slice(0, 4)} was not found. Check the code, or make a new room.`;
     return r.humans().length < ROOM_MAX ? r : 'That room is full.';
   }
-  for (const r of rooms.values()) if (!r.isPrivate && r.humans().length < ROOM_MAX) return r;
-  return rooms.size < MAX_ROOMS ? openRoom(newCode(), false) : 'The server is full. Try again soon.';
+  for (const r of rooms.values()) if (!r.isPrivate && !!r.box === box && r.humans().length < ROOM_MAX) return r;
+  return rooms.size < MAX_ROOMS ? openRoom(newCode(), false, box) : 'The server is full. Try again soon.';
 }
-function openRoom(code, priv) { const r = new Room(code, priv); rooms.set(code, r); return r; }
+function openRoom(code, priv, box) { const r = new Room(code, priv, box); rooms.set(code, r); return r; }
 
 wss.on('connection', ws => {
   let me = null, room = null, count = 0, windowAt = Date.now(), wrong = 0;
@@ -258,11 +256,12 @@ wss.on('connection', ws => {
     if (!m || typeof m !== 'object') return;
 
     if (m.t === 'join' && !me) {
-      const r = findRoom(m.room);
+      const r = findRoom(m.room, !!m.box);
       if (typeof r === 'string') { ws.send(JSON.stringify({ t: 'no', why: r })); return; }
       room = r;
-      me = makePlayer(ws, cleanName(m.name), Math.abs(Math.trunc(Number(m.color) || 0)) % 8, false);
-      ws.send(JSON.stringify({ t: 'hi', id: me.id, room: r.code, isPrivate: r.isPrivate, pos: [me.b.x, me.b.y, me.b.z], mode: r.mode, grav: r.grav }));
+      const checked = checkName(m.name), name = uniqueName(checked.name, r.names());
+      me = makePlayer(ws, name, Math.abs(Math.trunc(Number(m.color) || 0)) % 8, false);
+      ws.send(JSON.stringify({ t: 'hi', id: me.id, name, why: checked.why, room: r.code, isPrivate: r.isPrivate, pos: [me.b.x, me.b.y, me.b.z], box: !!r.box, mode: r.mode, grav: r.grav }));
       r.add(me);
     } else if (m.t === 'admin' && me) {
       if (wrong >= 5) return;
@@ -272,6 +271,8 @@ wss.on('connection', ws => {
       if (wrong >= 5) ws.close(4002, 'too many tries');
     } else if (m.t === 'do' && me) {
       if (me.admin) room.admin(me, m);
+    } else if (me && room.box && ['fire', 'spawn', 'clear', 'w'].includes(m.t)) {
+      room.box.message(me, m);
     } else if (m.t === 'm' && me) {
       const p = m.p;
       if (!Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite) || !Number.isFinite(m.r)) return;
