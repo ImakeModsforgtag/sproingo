@@ -1,6 +1,7 @@
 // SPROINGO server: hands out the web page, runs the rooms, decides who got tagged.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -15,6 +16,13 @@ const ROOM_MAX = 10;           // most real players in one room
 const TAG_REACH = 1.9;
 const MAX_ROOMS = 60;
 const TICK = 20;               // updates per second
+
+// The mod menu password. Set ADMIN_KEY on Render or in Command Prompt. NEVER write it in this file,
+// because anyone who can see your GitHub could read it. With no password set, the menu stays off.
+const ADMIN_KEY = process.env.ADMIN_KEY || '';
+const ADMIN_ON = ADMIN_KEY.length >= 8;
+const hash = s => createHash('sha256').update(String(s)).digest();
+const keyOk = k => ADMIN_ON && timingSafeEqual(hash(k), hash(ADMIN_KEY));
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -49,6 +57,7 @@ class Room {
   constructor(code, isPrivate) {
     this.code = code; this.isPrivate = isPrivate;
     this.players = new Map();
+    this.fill = FILL_TO; this.grav = 1;
     this.mode = 'spread'; this.phase = 'break'; this.left = 0; this.tick = 0;
     this.startRound();
   }
@@ -67,9 +76,9 @@ class Room {
   }
   balanceBots() {
     const bots = [...this.players.values()].filter(p => p.bot);
-    let extra = this.players.size - FILL_TO;
+    let extra = this.players.size - this.fill;
     for (const b of bots) { if (extra-- <= 0) break; this.players.delete(b.id); }
-    while (this.players.size < FILL_TO) {
+    while (this.players.size < this.fill) {
       const b = makePlayer(null, cleanName(''), rand(8), true);
       this.players.set(b.id, b);
     }
@@ -86,6 +95,35 @@ class Room {
     if (this.mode === 'classic') all.forEach(p => p.it = false);
     const free = all.filter(p => !p.away);
     if (free.length) this.makeIt(free[rand(free.length)], null, now);
+  }
+  // Everything the mod menu can do. Only called for a connection that gave the right password.
+  admin(me, m) {
+    const p = this.players.get(m.id) || me, now = Date.now(), v = Number(m.v) || 0;
+    const move = (who, to) => {
+      const y = to.b.y + 0.3, a = Math.random() * 6.28;
+      let x = to.b.x + Math.cos(a) * 2.5, z = to.b.z + Math.sin(a) * 2.5; const r = Math.hypot(x, z);
+      if (r > ARENA - 1) { x *= (ARENA - 1) / r; z *= (ARENA - 1) / r; }
+      Object.assign(who.b, { x, y, z, vx: 0, vy: 0, vz: 0 }); who.freePass = now + 1500; who.freezeTag = Math.max(who.freezeTag, now + 1500);
+      if (who.ws) who.ws.send(JSON.stringify({ t: 'tp', p: [x, y, z] }));
+    };
+    switch (m.do) {
+      case 'safe': me.safe = !!v; break;
+      case 'size': p.size = Math.max(0.4, Math.min(3, v || 1)); break;
+      case 'it': if (this.phase === 'play' && !p.it) { if (this.mode === 'classic') for (const o of this.players.values()) o.it = false; this.makeIt(p, null, now); } break;
+      case 'notit': if (this.phase === 'play' && p.it) {
+        p.it = false; const rest = [...this.players.values()].filter(o => o !== p && !o.away);
+        if (rest.length && !rest.some(o => o.it)) this.makeIt(rest[rand(rest.length)], null, now);
+      } break;
+      case 'goto': if (p !== me) move(me, p); break;
+      case 'bring': if (p !== me) move(p, me); break;
+      case 'freeze': if (p !== me) { p.frozen = !p.frozen; p.ws?.send(JSON.stringify({ t: 'fz', on: p.frozen })); } break;
+      case 'kick': if (p !== me) { if (p.ws) p.ws.close(4001, 'kicked'); else { this.players.delete(p.id); this.fill = Math.max(2, this.fill - 1); this.ensureIt(); this.sendRoster(); } } break;
+      case 'mode': this.mode = m.v === 'classic' ? 'spread' : 'classic'; this.startRound(); break;
+      case 'time': if (this.phase === 'play') this.left = Math.max(5, Math.min(900, this.left + v)); break;
+      case 'end': if (this.phase === 'play') this.endRound(); break;
+      case 'grav': this.grav = Math.max(0.2, Math.min(2, v || 1)); this.send({ t: 'world', grav: this.grav }); break;
+      case 'bots': this.fill = Math.max(2, Math.min(12, Math.round(v))); this.balanceBots(); this.sendRoster(); break;
+    }
   }
   makeIt(p, by, now) {
     p.it = true; p.freezeTag = now + 1500; p.lastBy = by ? by.id : 0;
@@ -121,14 +159,14 @@ class Room {
     this.send({
       t: 'snap', left: Math.max(0, Math.ceil(this.left)), phase: this.phase, mode: this.mode,
       ps: all.map(p => [p.id, +p.b.x.toFixed(2), +p.b.y.toFixed(2), +p.b.z.toFixed(2), +p.yaw.toFixed(2),
-        (p.it ? 1 : 0) | (p.climb ? 2 : 0) | (p.ground ? 4 : 0) | (p.away ? 8 : 0), Math.round(p.score)])
+        (p.it ? 1 : 0) | (p.climb ? 2 : 0) | (p.ground ? 4 : 0) | (p.away ? 8 : 0), Math.round(p.score), p.size])
     });
   }
   checkTags(all, now) {
     for (const a of all) {
       if (!a.it || a.away || now < a.freezeTag) continue;
       for (const b of all) {
-        if (b.it || b.away || (this.mode === 'classic' && a.lastBy === b.id && now < a.freezeTag + 1500)) continue;
+        if (b.it || b.away || b.safe || (this.mode === 'classic' && a.lastBy === b.id && now < a.freezeTag + 1500)) continue;
         if (Math.hypot(a.b.x - b.b.x, a.b.y - b.b.y, a.b.z - b.b.z) > TAG_REACH) continue;
         a.score += 10; a.tags++;
         if (this.mode === 'classic') a.it = false;
@@ -142,13 +180,15 @@ class Room {
 function makePlayer(ws, name, color, bot) {
   const [x, y, z] = spawnPoint();
   return { id: nextId++, ws, name, color, bot, b: newBody(x, y, z), yaw: 0, it: false, score: 0, tags: 0,
-    freezeTag: 0, lastBy: 0, away: false, climb: false, ground: true, lastMove: Date.now(), budget: 40, budgetAt: Date.now(),
+    freezeTag: 0, lastBy: 0, size: 1, safe: false, frozen: false, admin: false, freePass: 0, away: false, climb: false, ground: true, lastMove: Date.now(), budget: 40, budgetAt: Date.now(),
     ai: { wx: 0, wz: 0, wanderT: 0, stuck: 0, side: 1, sideT: 0, skill: 0.78 + Math.random() * 0.14 } };
 }
 
 // ---- Bots use the same movement code as players ----
 function botThink(p, room, dt) {
   const s = p.b, ai = p.ai;
+  if (p.frozen) return;
+  s.gravMul = room.grav;
   let mx = 0, mz = 0, jump = false, grab = false, near = null, best = 1e9;
   for (const o of room.players.values()) {
     if (o === p || o.away || o.it === p.it) continue;
@@ -206,7 +246,7 @@ function findRoom(want) {
 function openRoom(code, priv) { const r = new Room(code, priv); rooms.set(code, r); return r; }
 
 wss.on('connection', ws => {
-  let me = null, room = null, count = 0, windowAt = Date.now();
+  let me = null, room = null, count = 0, windowAt = Date.now(), wrong = 0;
   ws.alive = true;
   ws.on('pong', () => { ws.alive = true; });
   ws.on('error', () => {});
@@ -222,18 +262,26 @@ wss.on('connection', ws => {
       if (typeof r === 'string') { ws.send(JSON.stringify({ t: 'no', why: r })); return; }
       room = r;
       me = makePlayer(ws, cleanName(m.name), Math.abs(Math.trunc(Number(m.color) || 0)) % 8, false);
-      ws.send(JSON.stringify({ t: 'hi', id: me.id, room: r.code, isPrivate: r.isPrivate, pos: [me.b.x, me.b.y, me.b.z], mode: r.mode }));
+      ws.send(JSON.stringify({ t: 'hi', id: me.id, room: r.code, isPrivate: r.isPrivate, pos: [me.b.x, me.b.y, me.b.z], mode: r.mode, grav: r.grav }));
       r.add(me);
+    } else if (m.t === 'admin' && me) {
+      if (wrong >= 5) return;
+      me.admin = typeof m.key === 'string' && m.key.length <= 200 && keyOk(m.key);
+      if (!me.admin) wrong++;
+      ws.send(JSON.stringify({ t: 'admin', ok: me.admin }));
+      if (wrong >= 5) ws.close(4002, 'too many tries');
+    } else if (m.t === 'do' && me) {
+      if (me.admin) room.admin(me, m);
     } else if (m.t === 'm' && me) {
       const p = m.p;
       if (!Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite) || !Number.isFinite(m.r)) return;
       // Movement allowance: stops teleport cheats but forgives laggy phones
       me.budget = Math.min(60, me.budget + (now - me.budgetAt) / 1000 * 40); me.budgetAt = now;
       const d = Math.hypot(p[0] - me.b.x, p[1] - me.b.y, p[2] - me.b.z);
-      const ok = d <= me.budget && Math.hypot(p[0], p[2]) < ARENA + 0.5 && p[1] > HALF - 0.3 && p[1] < 40;
+      const ok = (me.admin || now < me.freePass || d <= me.budget) && Math.hypot(p[0], p[2]) < ARENA + 0.5 && p[1] > HALF - 0.3 && p[1] < 40;
       me.lastMove = now;
       if (!ok) { ws.send(JSON.stringify({ t: 'tp', p: [me.b.x, me.b.y, me.b.z] })); return; }
-      me.budget -= d;
+      me.budget = Math.max(0, me.budget - d);
       [me.b.x, me.b.y, me.b.z] = p;
       me.yaw = m.r % (Math.PI * 2); me.climb = !!(m.f & 2); me.ground = !!(m.f & 4);
     }
@@ -244,4 +292,7 @@ wss.on('connection', ws => {
 setInterval(() => { for (const r of rooms.values()) r.update(1 / TICK); }, 1000 / TICK);
 setInterval(() => { for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); } }, 15000);
 
-server.listen(PORT, '0.0.0.0', () => console.log(`SPROINGO is running. Open http://localhost:${PORT}`));
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`SPROINGO is running. Open http://localhost:${PORT}`);
+  console.log(ADMIN_ON ? 'Mod menu: on' : 'Mod menu: off (set ADMIN_KEY to 8 or more characters to turn it on)');
+});

@@ -53,6 +53,15 @@ Keep it at one instance, because rooms live in that server's memory.
 
 Jump again right as you land to build up speed. Red mushrooms launch you.
 
+## Your secret mod menu
+
+Pick a password with 8 or more characters. Never put it in the code or on GitHub.
+
+* On Render: open the service, choose Environment, add `ADMIN_KEY` with your password, and save.
+* On your PC: run `set "ADMIN_KEY=your-password"` before `npm start`.
+
+In a game, press the ` key (left of 1), or tap the round clock 5 times on a phone, then type the password.
+
 ## Modes (they take turns)
 
 * **Hot Glow:** one player glows. Tag someone to pass it on.
@@ -64,4 +73,4 @@ You earn 1 point for every second you are not glowing, and 10 for each tag.
 
 * `public/world.js`: `TUNE` has speed, jump and gravity. `buildMap` has the map.
 * `server.js`: round length, number of bots and room size are at the top.
-* `public/game.js`: `Critter` is the character.
+* `public/gecko.js`: the player character, its shapes and its textures.

@@ -140,9 +140,9 @@ export function step(s, input, dt) {
     s.airT = s.ground ? 0 : s.airT + dt;
     if (s.jumpBuf > 0 && (s.ground || (s.airT < 0.1 && s.vy <= 0))) {
       if (s.groundT < 0.25 && ml > 0.3) s.chain = Math.min(TUNE.chainMax, s.chain + 1);
-      s.vy = TUNE.jump; s.jumpBuf = 0; s.ground = false; s.airT = 1; s.event = 'jump';
+      s.vy = TUNE.jump * (s.jumpMul || 1); s.jumpBuf = 0; s.ground = false; s.airT = 1; s.event = 'jump';
     }
-    s.vy = Math.max(-30, s.vy - TUNE.gravity * dt);
+    s.vy = Math.max(-30, s.vy - TUNE.gravity * (s.gravMul || 1) * dt);
   }
 
   // Move in small slices so nobody passes through a wall

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { createMod } from './mod.js';
+import { makeGecko } from './gecko.js';
 import { cyls, caps, boxes, ARENA, RIM_TOP, HALF, newBody, step, findWall, solidAt } from './world.js';
 
 const $ = id => document.getElementById(id);
@@ -92,13 +94,8 @@ function buildScene() {
 const spores = buildScene();
 
 // ------------------------------------------------------------------ characters
-class Coil extends THREE.Curve { getPoint(t, o = new THREE.Vector3()) { const a = t * Math.PI * 2 * 6; return o.set(Math.cos(a), Math.sin(a), t); } }
-const G = {
-  coil: new THREE.TubeGeometry(new Coil(), 72, 0.32, 5), body: new THREE.SphereGeometry(0.5, 20, 16), mitt: new THREE.SphereGeometry(0.21, 12, 10),
-  eye: new THREE.SphereGeometry(0.15, 12, 10), pupil: new THREE.SphereGeometry(0.075, 8, 8), foot: new THREE.SphereGeometry(0.17, 10, 8),
-  sprout: new THREE.CylinderGeometry(0.025, 0.04, 0.35, 6), bulb: new THREE.SphereGeometry(0.11, 10, 8), blob: new THREE.CircleGeometry(0.5, 18), belly: new THREE.SphereGeometry(0.4, 16, 12)
-};
-const MAT = { white: lam('#fff'), dark: lam('#251640'), blob: new THREE.MeshBasicMaterial({ color: '#130a26', transparent: true, opacity: 0.4, depthWrite: false }), steel: lam('#ffe3b0') };
+const G = { blob: new THREE.CircleGeometry(0.5, 18) };
+const MAT = { blob: new THREE.MeshBasicMaterial({ color: '#130a26', transparent: true, opacity: 0.4, depthWrite: false }) };
 
 function label(text) {
   const c = document.createElement('canvas'); c.width = 384; c.height = 48; const g = c.getContext('2d');
@@ -110,30 +107,20 @@ const V = () => new THREE.Vector3(), tmp = V(), tmp2 = V();
 
 class Critter {
   constructor(name, color, mine) {
-    this.base = new THREE.Color(COLORS[color]); this.phase = Math.random() * 6; this.it = false; this.speed = 0; this.squash = 0;
-    this.fur = lam(this.base); this.bulbMat = lam('#ffd15c');
-    this.root = new THREE.Group(); scene.add(this.root);
-    this.head = new THREE.Group(); this.root.add(this.head);
-    const put = (geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); this.head.add(m); return m; };
-    put(G.body, this.fur, 0, 0, 0, 1, 1.12, 0.95);
-    put(G.belly, lam('#fff1d8'), 0, -0.16, 0.16, 0.85, 0.85, 0.9);
-    for (const s of [-1, 1]) { put(G.eye, MAT.white, s * 0.17, 0.2, 0.38); put(G.pupil, MAT.dark, s * 0.16, 0.2, 0.5); put(G.foot, this.fur, s * 0.22, -0.52, 0.06, 1, 0.6, 1.3); }
-    put(G.sprout, MAT.dark, 0, 0.7, 0); this.bulb = put(G.bulb, this.bulbMat, 0, 0.9, 0);
-    this.arms = [-1, 1].map(side => {
-      const coil = new THREE.Mesh(G.coil, MAT.steel), mitt = new THREE.Mesh(G.mitt, this.fur); this.root.add(coil, mitt);
-      return { side, coil, mitt, at: new THREE.Vector3(side * 0.8, -0.4, 0.2) };
-    });
+    this.base = new THREE.Color(COLORS[color]); this.phase = Math.random() * 6; this.it = false; this.speed = 0; this.squash = 0; this.size = 1; this.lift = 0;
+    const g = makeGecko(this.base); this.root = g.root; this.head = g.head; this.tail = g.tail; this.arms = g.arms; this.skins = g.skins; this.bulbMat = g.tip;
+    scene.add(this.root);
     this.blob = new THREE.Mesh(G.blob, MAT.blob); this.blob.rotation.x = -Math.PI / 2; scene.add(this.blob);
     if (!mine) { this.tag = label(name); this.root.add(this.tag); }
   }
   setIt(on) {
-    this.it = on; this.fur.color.set(on ? '#ffd15c' : this.base); this.fur.emissive.set(on ? '#c65a10' : '#000'); this.bulbMat.emissive.set(on ? '#ff5a2c' : '#000');
+    this.it = on; for (const m of this.skins) { m.color.set(on ? '#ffd15c' : this.base); m.emissive.set(on ? '#b04c0c' : '#000'); } this.bulbMat.emissive.set(on ? '#ff5a2c' : '#000');
   }
   // state: climbing / grounded, wall direction for the hands while climbing
   update(dt, x, y, z, yaw, climb, ground, firstPerson, pitch = 0) {
-    const r = this.root, vx = (x - r.position.x) / dt, vy = (y - r.position.y) / dt, vz = (z - r.position.z) / dt;
+    const r = this.root, vx = (x - r.position.x) / dt, vy = (y + this.lift - r.position.y) / dt, vz = (z - r.position.z) / dt;
     const sp = Math.min(16, Math.hypot(vx, climb ? vy : 0, vz)); this.speed += (sp - this.speed) * Math.min(1, dt * 10);
-    r.position.set(x, y, z);
+    const size = firstPerson ? 1 : this.size; this.lift = (size - 1) * HALF; r.scale.setScalar(size); r.position.set(x, y + this.lift, z);
     r.rotation.y += Math.atan2(Math.sin(yaw - r.rotation.y), Math.cos(yaw - r.rotation.y)) * Math.min(1, dt * 16);
     if (firstPerson) r.rotation.y = yaw;
     this.phase += dt * (2 + this.speed * 1.15);
@@ -143,23 +130,24 @@ class Critter {
     this.head.position.y = ground ? Math.abs(Math.sin(this.phase)) * 0.14 * run - sq * 0.4 : 0;
     this.head.rotation.x = climb ? -0.25 : run * 0.22; this.head.rotation.z = Math.sin(this.phase) * 0.1 * run;
     this.head.scale.set(1 + sq, 1 - sq + Math.sin(this.phase * 0.7) * 0.02, 1 + sq);
+    this.tail.rotation.y = Math.sin(this.phase * 0.8) * (0.12 + 0.25 * run); this.tail.rotation.x = ground ? 0 : 0.25;
     for (const a of this.arms) {
       const p = this.phase + (a.side > 0 ? Math.PI : 0), s = Math.sin(p), c = Math.cos(p);
-      if (climb) tmp.set(a.side * 0.42, 0.35 + s * 0.4 * run + (firstPerson ? 0.35 : 0), firstPerson ? 0.75 : 0.5);
+      if (climb) tmp.set(a.side * 0.42, 0.35 + s * 0.4 * run + (firstPerson ? 0.35 : 0), firstPerson ? 0.4 : 0.5);
       else if (ground) tmp.set(a.side * (0.72 - 0.1 * run), -0.42 + Math.max(0, s) * 0.55 * run, 0.12 + c * 0.75 * run);
       else tmp.set(a.side * 0.95, 0.45 + s * 0.08, 0.25);
       if (firstPerson && !climb) { tmp.y += 0.3; tmp.z += 0.95; tmp.x *= 0.85; }
       a.at.lerp(tmp, Math.min(1, dt * 18)); a.mitt.position.copy(a.at);
-      a.coil.position.set(a.side * 0.42, firstPerson ? -0.2 : 0.02 + this.head.position.y, 0.05);
-      const len = Math.max(0.1, a.coil.position.distanceTo(a.at)); a.coil.scale.set(0.085, 0.085, len);
+      a.coil.position.set(a.side * (firstPerson ? 0.5 : 0.34), firstPerson ? -0.2 : 0.02 + this.head.position.y, 0.05);
+      const len = Math.max(0.1, a.coil.position.distanceTo(a.at)); a.coil.scale.set(1, 1, len); a.mitt.rotation.x = climb ? -1.35 : ground ? 0.1 : -0.6;
       r.updateMatrixWorld(); a.coil.lookAt(tmp2.copy(a.at).applyMatrix4(r.matrixWorld));
     }
     let fy = 0; for (const c of caps) if (y - HALF > c.y - 0.2 && c.y > fy && (x - c.x) ** 2 + (z - c.z) ** 2 < c.r ** 2) fy = c.y;
     for (const b of boxes) if (y - HALF > b.y1 - 0.2 && b.y1 > fy && x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) fy = b.y1;
     for (const c of cyls) if (y - HALF > c.y1 - 0.2 && c.y1 > fy && (x - c.x) ** 2 + (z - c.z) ** 2 < c.r ** 2) fy = c.y1;
-    this.blob.position.set(x, fy + 0.04, z); this.blob.scale.setScalar(Math.max(0.3, 1.2 - (y - fy) * 0.07));
+    this.blob.position.set(x, fy + 0.04, z); this.blob.scale.setScalar(Math.max(0.3, 1.2 - (y - fy) * 0.07) * size);
   }
-  remove() { scene.remove(this.root, this.blob); this.fur.dispose(); this.bulbMat.dispose(); if (this.tag) { this.tag.material.map.dispose(); this.tag.material.dispose(); } }
+  remove() { scene.remove(this.root, this.blob); for (const m of this.skins) m.dispose(); this.bulbMat.dispose(); if (this.tag) { this.tag.material.map.dispose(); this.tag.material.dispose(); } }
 }
 
 // ------------------------------------------------------------------ sound
@@ -179,7 +167,7 @@ const others = new Map();            // id -> {critter, snaps[]}
 let roster = new Map(), playing = false, ws = null, session = null, snap = null, sendT = 0, retry = 0, retryTimer = 0, bigTimer = 0;
 const keys = new Set();
 const stick = { id: null, x: 0, y: 0, ox: 0, oy: 0 }, look = new Map();
-let jumpTap = false, grabTouch = false, grabMouse = false;
+let jumpHeld = false, jumpTap = false, grabTouch = false, grabMouse = false;
 
 function big(html, small = '', ms = 2200) { const b = $('big'); b.textContent = html; if (small) { const s = document.createElement('small'); s.textContent = small; b.append(s); } b.classList.add('on'); clearTimeout(bigTimer); bigTimer = setTimeout(() => b.classList.remove('on'), ms); }
 function feed(text) { const d = document.createElement('div'); d.textContent = text; $('feed').append(d); while ($('feed').children.length > 3) $('feed').firstChild.remove(); setTimeout(() => d.remove(), 4000); }
@@ -191,14 +179,22 @@ function connect(room) {
   const sock = ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
   sock.onopen = () => sock.send(JSON.stringify({ t: 'join', name: look1.name, color: look1.color, room }));
   sock.onmessage = e => { if (ws === sock) onMsg(JSON.parse(e.data)); };
-  sock.onclose = () => {
+  sock.onclose = e => {
     if (ws !== sock) return; ws = null;
+    if (e.code === 4001 || e.code === 4002) { leave(e.code === 4001 ? 'You were removed from the room.' : 'Disconnected.'); return; }
     if (!session && retry > 20) { $('status').textContent = 'Could not reach the server. Check your internet and press Play again.'; retry = 0; return; }
     if (session === 'refused') return;
     retry++; if (playing) big('Reconnecting...', '', 60000);
     retryTimer = setTimeout(() => connect(session ? session.room : room), Math.min(5000, 800 * retry));
   };
 }
+
+function leave(why) {
+  playing = false; session = null; mod.close(); document.exitPointerLock?.(); for (const o of others.values()) o.critter.remove(); others.clear();
+  me.critter?.remove(); me.critter = null; demo.root.visible = demo.blob.visible = true; $('hud').hidden = true; $('menu').hidden = false; $('status').textContent = why;
+}
+const send = m => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
+const mod = createMod({ me, send, players: () => [...roster].map(([id, r]) => ({ id, name: r.name + (id === me.id ? ' (me)' : r.bot ? ' (bot)' : '') })) });
 
 function onMsg(m) {
   if (m.t === 'no') {
@@ -207,26 +203,29 @@ function onMsg(m) {
     session = 'refused'; $('status').textContent = m.why; ws.close(); session = null; ws = null; return;
   }
   if (m.t === 'hi') {
-    session = { room: m.room, isPrivate: m.isPrivate }; retry = 0; me.id = m.id; me.body = newBody(...m.pos); me.yaw = Math.atan2(-m.pos[0], -m.pos[2]);
+    session = { room: m.room, isPrivate: m.isPrivate }; retry = 0; me.id = m.id; me.body = newBody(...m.pos); me.body.gravMul = m.grav; me.frozen = false; mod.rejoin(); me.yaw = Math.atan2(-m.pos[0], -m.pos[2]);
     for (const o of others.values()) o.critter.remove(); others.clear();
     me.critter?.remove(); me.critter = new Critter(look1.name, look1.color, true); roster = new Map();
     $('btnCode').textContent = 'Room ' + m.room; playing = true; $('menu').hidden = true; $('hud').hidden = false; $('status').textContent = '';
     showTouch(); resize(); announce(m.mode);
   } else if (m.t === 'roster') {
-    roster = new Map(m.ps.map(([id, name, color, bot]) => [id, { name, color, bot }]));
+    roster = new Map(m.ps.map(([id, name, color, bot]) => [id, { name, color, bot }])); mod.refresh();
     for (const [id, o] of others) if (!roster.has(id)) { o.critter.remove(); others.delete(id); }
     for (const [id, r] of roster) if (id !== me.id && !others.has(id)) others.set(id, { critter: new Critter(r.name + (r.bot ? ' (bot)' : ''), r.color, false), snaps: [] });
   } else if (m.t === 'snap') {
     snap = m; const now = performance.now();
     for (const p of m.ps) {
       const it = !!(p[5] & 1);
-      if (p[0] === me.id) { me.it = it; if (me.critter.it !== it) me.critter.setIt(it); continue; }
-      const o = others.get(p[0]); if (!o) continue;
+      if (p[0] === me.id) { me.it = it; me.critter.size = p[7]; if (me.critter.it !== it) me.critter.setIt(it); continue; }
+      const o = others.get(p[0]); if (!o) continue; o.critter.size = p[7];
       o.snaps.push({ at: now, x: p[1], y: p[2], z: p[3], r: p[4], f: p[5] }); if (o.snaps.length > 12) o.snaps.shift();
       if (o.critter.it !== it) o.critter.setIt(it); o.critter.root.visible = o.critter.blob.visible = !(p[5] & 8);
     }
     drawHud();
   } else if (m.t === 'tp') { const b = me.body; [b.x, b.y, b.z] = m.p; b.vx = b.vy = b.vz = 0; }
+  else if (m.t === 'admin') mod.answer(m.ok);
+  else if (m.t === 'world') { me.body.gravMul = m.grav; feed(m.grav < 1 ? 'Low gravity!' : m.grav > 1 ? 'Heavy gravity!' : 'Gravity is back to normal'); }
+  else if (m.t === 'fz') { me.frozen = m.on; big(m.on ? 'Frozen!' : 'Unfrozen!', '', 1500); }
   else if (m.t === 'round') announce(m.mode);
   else if (m.t === 'tag') {
     if (m.who === me.id) { big("You're glowing!", m.by ? nameOf(m.by) + ' got you. Go tag someone!' : 'Go tag someone!'); sfx.tag(); navigator.vibrate?.(120); }
@@ -263,7 +262,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Space') jumpTap = true; if (e.code === 'KeyV') toggleCam(); if (e.code === 'KeyM') toggleMute();
 });
 addEventListener('keyup', e => keys.delete(e.code));
-addEventListener('blur', () => { keys.clear(); grabMouse = grabTouch = false; look.clear(); endStick(); });
+addEventListener('blur', () => { keys.clear(); grabMouse = grabTouch = jumpHeld = false; look.clear(); endStick(); });
 document.addEventListener('mousemove', e => { if (document.pointerLockElement === canvas) turn(e.movementX, e.movementY, 0.0024); });
 document.addEventListener('pointerlockchange', helpText);
 addEventListener('contextmenu', e => { if (playing) e.preventDefault(); });
@@ -302,7 +301,7 @@ function touchButton(el, down, up) {
   el.addEventListener('pointerdown', e => { e.preventDefault(); wake(); el.setPointerCapture(e.pointerId); el.classList.add('down'); look.set(e.pointerId, [e.clientX, e.clientY]); down(); });
   for (const ev of ['pointerup', 'pointercancel']) el.addEventListener(ev, () => { el.classList.remove('down'); up(); });
 }
-touchButton($('tJump'), () => { jumpTap = true; }, () => {});
+touchButton($('tJump'), () => { jumpTap = jumpHeld = true; }, () => { jumpHeld = false; });
 touchButton($('tGrab'), () => { grabTouch = true; }, () => { grabTouch = false; });
 
 function toggleCam() { me.first = !me.first; store.set('first', me.first ? '1' : '0'); showTouch(); }
@@ -343,8 +342,16 @@ function control() {
   const k = c => keys.has(c) ? 1 : 0;
   const side = stick.x + k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft'), fwd = -stick.y + k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown');
   const s = Math.sin(me.yaw), c = Math.cos(me.yaw);
-  const inp = { mx: s * fwd - c * side, mz: c * fwd + s * side, jump: jumpTap, grab: grabMouse || grabTouch || keys.has('ShiftLeft') || keys.has('ShiftRight') };
+  if (me.frozen) { jumpTap = false; return { mx: 0, mz: 0, jump: false, grab: false }; }
+  const inp = { speed: me.speed || 1, mx: s * fwd - c * side, mz: c * fwd + s * side, jump: jumpTap, grab: grabMouse || grabTouch || keys.has('ShiftLeft') || keys.has('ShiftRight') };
   jumpTap = false; return inp;
+}
+// Mod menu flying: Space or JUMP goes up, Shift or GRAB goes down
+function flyStep(b) {
+  const i = control(), l = Math.max(1, Math.hypot(i.mx, i.mz)), v = 13 * (me.speed || 1), up = (jumpHeld || keys.has('Space') ? 1 : 0) - (i.grab ? 1 : 0);
+  b.x += i.mx / l * v * STEP; b.z += i.mz / l * v * STEP; b.y = Math.max(HALF, Math.min(35, b.y + up * 10 * STEP));
+  const r = Math.hypot(b.x, b.z), lim = ARENA - 0.5; if (r > lim) { b.x *= lim / r; b.z *= lim / r; }
+  b.vx = b.vy = b.vz = 0; b.ground = false; b.cling = null; b.event = null;
 }
 function frame(now) {
   requestAnimationFrame(frame);
@@ -359,7 +366,7 @@ function frame(now) {
   demo.root.visible = demo.blob.visible = false;
   const b = me.body; acc += dt;
   while (acc >= STEP) {
-    acc -= STEP; prev.x = b.x; prev.y = b.y; prev.z = b.z; step(b, control(), STEP);
+    acc -= STEP; prev.x = b.x; prev.y = b.y; prev.z = b.z; if (me.fly && !me.frozen) flyStep(b); else step(b, control(), STEP);
     if (b.event) { sfx[b.event]?.(); if (b.event === 'bounce') { let n = null, d = 9; for (const q of bouncers) { const e = Math.hypot(q.c.x - b.x, q.c.z - b.z); if (e < d) { d = e; n = q; } } if (n) n.t = 1; } }
   }
   const f = acc / STEP, x = prev.x + (b.x - prev.x) * f, y = prev.y + (b.y - prev.y) * f, z = prev.z + (b.z - prev.z) * f;
@@ -384,7 +391,7 @@ function frame(now) {
   const cp = Math.cos(me.pitch), dx = Math.sin(me.yaw) * cp, dy = Math.sin(me.pitch), dz = Math.cos(me.yaw) * cp;
   if (me.first) camera.position.set(x, y + 0.45, z);
   else {
-    let d = 0.3; const cy = y + 0.95; while (d < 4.8 && !solidAt(x - dx * d, cy - dy * d, z - dz * d, !!b.cling)) d += 0.15;
+    let d = 0.3; const big = Math.max(1, me.critter.size), cy = y + 0.95 * big; while (d < 4.8 * big && !solidAt(x - dx * d, cy - dy * d, z - dz * d, !!b.cling)) d += 0.15;
     d = Math.max(0.5, d - 0.25); camDist = d < camDist ? d : camDist + (d - camDist) * Math.min(1, dt * 6);
     camera.position.set(x - dx * camDist, cy - dy * camDist, z - dz * camDist); me.critter.root.visible = camDist > 0.9;
   }
