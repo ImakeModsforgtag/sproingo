@@ -30,7 +30,7 @@ export function createMod({ me, send, players }) {
       g(btn('Make them glow', onPlayer('it')), btn('Stop their glow', onPlayer('notit')), btn('Go to them', onPlayer('goto')), btn('Bring to me', onPlayer('bring')),
         btn('Giant', () => send({ t: 'do', do: 'size', id: +list.value, v: 2.5 })), btn('Tiny', () => send({ t: 'do', do: 'size', id: +list.value, v: 0.5 })),
         btn('Normal size', () => send({ t: 'do', do: 'size', id: +list.value, v: 1 })), btn('Freeze / unfreeze', onPlayer('freeze')), btn('Reset name', onPlayer('rename')), btn('Kick', onPlayer('kick'), 'bad')),
-      h('Whole room'), g(btn('Start Hot Glow', () => act('mode', 'classic')), btn('Start Glow Spread', () => act('mode', 'spread')), btn('+30 seconds', () => act('time', 30)), btn('End round', () => act('end')),
+      h('Whole room'), g(btn('Start Hot Glow', () => act('mode', 'classic')), btn('Start Glow Spread', () => act('mode', 'spread')), btn('+30 seconds', () => act('time', 30)), btn('End round', () => act('end')), btn('Spawn boss', () => send({ t: 'boss' })),
         btn('Low gravity', () => act('grav', 0.35)), btn('Normal gravity', () => act('grav', 1))),
       slider('Fill room with bots up to', 2, 12, 1, 5, v => act('bots', v)));
   }

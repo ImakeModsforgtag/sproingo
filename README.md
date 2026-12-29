@@ -82,6 +82,10 @@ Your blasts launch friends but never hurt them. Change the numbers in `public/ar
 
 You earn 1 point for every second you are not glowing, and 10 for each tag.
 
+## Boss
+
+Grumblewheek can't be hurt, only fed. Pick up carrots (1) and hay (2), get close, and press G or the yellow button. Change how hard he is at the top of `boss.js`.
+
 ## Names
 
 Players type their own name, up to 14 characters. `names.js` blocks rude names and long numbers. No filter catches everything, so the mod menu also has Reset name.

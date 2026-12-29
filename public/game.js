@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createBossView } from './bossview.js';
 import { createPigRoom, makeChair } from './pigroom.js';
 import { makePlush } from './plush.js';
 import { createSandbox } from './sandbox-view.js';
@@ -214,12 +215,14 @@ function connect(room) {
 }
 
 function leave(why) {
-  playing = false; session = null; mod.close(); pig.leave(); sand.enter(false); document.exitPointerLock?.(); for (const o of others.values()) o.critter.remove(); others.clear();
+  playing = false; session = null; mod.close(); pig.leave(); bossView.reset(); sand.enter(false); document.exitPointerLock?.(); for (const o of others.values()) o.critter.remove(); others.clear();
   me.critter?.remove(); me.critter = null; demo.root.visible = demo.blob.visible = true; $('hud').hidden = true; $('menu').hidden = false; $('status').textContent = why;
 }
 const sand = createSandbox({ scene, camera, me, feed, big, beep, noise, send: m => send(m) });
 const send = m => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 const pig = createPigRoom({ who: id => id === me.id ? me.critter : others.get(id)?.critter, nameOf: id => nameOf(id), players: () => [...roster].filter(([id]) => id !== me.id).map(([id, r]) => ({ id, name: r.name + (r.bot ? ' (bot)' : '') })), scene, camera, renderer, me, sand, feed, big, beep, store, send: m => send(m), critters: () => [...(me.critter ? [[me.critter, roster.get(me.id)?.gear || 0]] : []), ...[...others].map(([id, o]) => [o.critter, roster.get(id)?.gear || 0])] });
+const bossView = createBossView({ scene, me, feed, big, beep, send: m => send(m), who: id => id === me.id ? me.critter : others.get(id)?.critter, nameOf: id => nameOf(id), earn: n => pig.earn(n) });
+pig.other = bossView.near;
 const mod = createMod({ me, send, players: () => [...roster].map(([id, r]) => ({ id, name: r.name + (id === me.id ? ' (me)' : r.bot ? ' (bot)' : '') })) });
 
 const setName = n => { look1.name = n; store.set('name', n); $('name').value = n; };
@@ -234,8 +237,9 @@ function onMsg(m) {
     for (const o of others.values()) o.critter.remove(); others.clear();
     me.critter?.remove(); me.critter = new Critter(look1.name, look1.color, true); roster = new Map();
     $('btnCode').textContent = 'Room ' + m.room; playing = true; $('menu').hidden = true; $('hud').hidden = false; $('status').textContent = '';
-    wantBox = m.box; sand.enter(m.box); pig.join(m.pig); showTouch(); resize(); announce(m.mode);
+    wantBox = m.box; bossView.reset(); sand.enter(m.box); pig.join(m.pig); showTouch(); resize(); announce(m.mode);
   } else if (['ents', 'shot', 'boom', 'pop', 'push', 'ko', 'full'].includes(m.t)) sand.message(m, performance.now());
+  else if (['bossin', 'boss', 'food', 'carry', 'fed', 'windup', 'stomp', 'bossout'].includes(m.t)) bossView.message(m, performance.now());
   else if (['scan', 'blocked', 'pigfx', 'arrest', 'jail', 'free', 'say'].includes(m.t)) pig.message(m, performance.now());
   else if (m.t === 'roster') {
     roster = new Map(m.ps.map(([id, name, color, bot, plush, gear]) => [id, { name, color, bot, plush, gear }])); mod.refresh();
@@ -453,7 +457,7 @@ function frame(now) {
   }
   if (me.first) me.critter.root.visible = true;
   camera.lookAt(camera.position.x + dx, camera.position.y + dy, camera.position.z + dz);
-  camera.updateMatrixWorld(); sand.frame(dt, now, isTouch); if (sand.on) sand.shakeCam(dt); pig.frame(dt, now);
+  camera.updateMatrixWorld(); sand.frame(dt, now, isTouch); if (sand.on) sand.shakeCam(dt); pig.frame(dt, now); bossView.frame(dt, now);
   pig.render();
 }
 requestAnimationFrame(frame);

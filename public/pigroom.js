@@ -11,7 +11,7 @@ const R = Math.random;
 const M = { dark: lam('#22162e'), pink: lam('#ffb3b8'), white: lam('#fff8ec'), wood: lam('#a8683c'), plank: lam('#d99a5b'), carrot: lam('#ff8a2b'), leaf: lam('#5dbb55'), hay: lam('#e8c463', { map: paint(128, 128, (g, w, h) => { g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); for (let i = 0; i < 500; i++) { g.strokeStyle = R() < 0.5 ? '#cfae74' : '#fffbe0'; const x = R() * w, y = R() * h; g.beginPath(); g.moveTo(x, y); g.lineTo(x + R() * 26 - 13, y + R() * 6 - 3); g.stroke(); } }) }), mint: lam('#7cf2c4', { emissive: '#1c6b50' }), metal: lam('#b9c6d8'), gold: lam('#ffd15c', { emissive: '#7a4a00' }) };
 
 // ---- Guinea pigs, drawn from scratch: loaf bodies, petal ears, patchy fur
-const COATS = [['#fff4e2', '#c9722e', '#3a2620'], ['#f0c48a', '#fff4e2', '#a65a2a'], ['#5a3d33', '#fff4e2', '#e09a4e'], ['#d8d3dc', '#6b6470', '#fff4e2']], furs = [];
+const COATS = [['#fff4e2', '#c9722e', '#3a2620'], ['#f0c48a', '#fff4e2', '#a65a2a'], ['#5a3d33', '#fff4e2', '#e09a4e'], ['#d8d3dc', '#6b6470', '#fff4e2'], ['#9a83b8', '#6d568f', '#e8dcf5']], furs = [];
 const fur = v => furs[v] ??= lam('#fff', { map: paint(256, 128, (g, w, h) => {
   const c = COATS[v]; g.fillStyle = c[0]; g.fillRect(0, 0, w, h);
   [[c[1], 60, 40, 46], [c[2], 170, 70, 40], [c[1], 235, 20, 30]].forEach(([k, x, y, r]) => { g.fillStyle = k; for (const o of [-w, 0, w]) { g.beginPath(); g.ellipse(x + o, y, r, r * 0.9, 0.4, 0, 7); g.fill(); } });
@@ -26,7 +26,7 @@ export function makePig(v = 0) {
   put(g, ball(0.05, 8, 6), M.pink, [0, 0.47, 0.82], [1.2, 0.8, 0.6]); put(g, box(0.055, 0.06, 0.02), M.white, [0, 0.35, 0.815]);
   joinParts(g, 'pig' + v); return g;
 }
-function carrot() { const g = new THREE.Group(); put(g, new THREE.ConeGeometry(0.13, 0.55, 10), M.carrot, [0, 0, 0], [1, 1, 1], [Math.PI, 0, 0]); for (let i = 0; i < 3; i++) put(g, ball(0.07, 6, 6), M.leaf, [Math.sin(i * 2.1) * 0.05, 0.38, Math.cos(i * 2.1) * 0.05], [0.5, 2, 0.5]); joinParts(g, 'carrot'); return g; }
+export function carrot() { const g = new THREE.Group(); put(g, new THREE.ConeGeometry(0.13, 0.55, 10), M.carrot, [0, 0, 0], [1, 1, 1], [Math.PI, 0, 0]); for (let i = 0; i < 3; i++) put(g, ball(0.07, 6, 6), M.leaf, [Math.sin(i * 2.1) * 0.05, 0.38, Math.cos(i * 2.1) * 0.05], [0.5, 2, 0.5]); joinParts(g, 'carrot'); return g; }
 
 // Time-out chair with carrot-vine ropes
 export function makeChair() {
@@ -144,7 +144,7 @@ export function createPigRoom({ scene, camera, renderer, me, send, feed, big, be
   }
   function menu() {
     show('Piggy mod menu', p => { const g = document.createElement('div'); g.className = 'grid'; const act = d => () => send({ t: 'pig', do: d });
-      g.append(btn('Guinea pig stampede', act('stampede')), btn('Carrot rain', act('rain')), btn('Everyone gets a buddy', act('buddies')), btn('Giant WHEEK', act('wheek')), btn('Piggy size me', act('tiny')), btn('Normal size me', act('normal')), btn('Zoomies', () => { me.zoom = performance.now() + 15000; wheek(); })); p.append(g);
+      g.append(btn('Guinea pig stampede', act('stampede')), btn('Carrot rain', act('rain')), btn('Everyone gets a buddy', act('buddies')), btn('Giant WHEEK', act('wheek')), btn('Piggy size me', act('tiny')), btn('Normal size me', act('normal')), btn('Zoomies', () => { me.zoom = performance.now() + 15000; wheek(); })); p.append(g); const bossB = btn('Spawn boss: Grumblewheek', () => { send({ t: 'boss' }); close(); }); bossB.className = 'bossbtn'; p.append(bossB);
       const h = document.createElement('b'), s = document.createElement('select'), r = document.createElement('div'); h.textContent = 'Piggy Police'; r.className = 'police'; s.setAttribute('aria-label', 'Player to arrest');
       for (const q of players()) s.append(Object.assign(document.createElement('option'), { value: q.id, textContent: q.name }));
       // The brother button: he asked for this one himself
@@ -153,7 +153,7 @@ export function createPigRoom({ scene, camera, renderer, me, send, feed, big, be
       r.append(h, s, btn('Send the army', () => { send({ t: 'pig', do: 'arrest', id: +s.value }); close(); })); p.append(r); });
   }
   P.menu = () => { if (panel) close(); else if (P.owner) menu(); };
-  P.act = () => { if (panel) return close(); if (near?.shop) shop(); else if (near?.pig) { const q = near.pig; q.pet = performance.now() + 6000; q.hop = 1; wheek(); P.earn(2); feed('Wheek! +2 carrots'); } else if (P.open) menu(); };
+  P.act = () => { if (panel) return close(); if (near?.run) return near.run(); if (near?.shop) shop(); else if (near?.pig) { const q = near.pig; q.pet = performance.now() + 6000; q.hop = 1; wheek(); P.earn(2); feed('Wheek! +2 carrots'); } else if (P.open) menu(); };
   $('act').onclick = e => { e.currentTarget.blur(); P.act(); }; $('btnPig').onclick = e => { e.currentTarget.blur(); P.menu(); };
 
   P.join = owner => { P.owner = owner; P.open = false; me.body.door = false; scanT = 0; swing = 0; close(); $('btnPig').hidden = true; $('carrots').hidden = !owner; keep(); wearIt(); };
@@ -201,6 +201,7 @@ export function createPigRoom({ scene, camera, renderer, me, send, feed, big, be
         if (!near && d < 1.7 && now > p.pet) near = { pig: p, text: 'Pet the guinea pig' };
       }
     }
+    near ??= P.other?.() || null;
     $('act').hidden = !near || !!panel; if (near) $('act').textContent = near.text + ' (G)';
     for (let i = running.length - 1; i >= 0; i--) { const r = running[i]; r.g.position.x += r.v * dt; r.g.position.y = Math.abs(Math.sin(now / 80 + i)) * 0.3; if (r.g.position.x > 50) { scene.remove(r.g); running.splice(i, 1); } }
     for (let i = rain.length - 1; i >= 0; i--) { const r = rain[i]; r.life -= dt; r.v -= 12 * dt; r.g.position.y += r.v * dt; r.g.rotation.x += dt * 3; if (r.g.position.y < 0.2) { r.g.position.y = 0.2; r.v *= -0.35; } if (r.life < 0) { scene.remove(r.g); rain.splice(i, 1); } }

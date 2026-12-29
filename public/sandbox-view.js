@@ -129,7 +129,7 @@ export function createSandbox({ scene, camera, me, send, feed, big, beep, noise 
   WEAPONS.forEach((w, i) => { const b = document.createElement('button'); b.style.setProperty('--c', w.color); b.textContent = i + 1; b.title = w.name; b.setAttribute('aria-label', w.name); b.onclick = () => { S.pick(i); b.blur(); }; $('guns').append(b); });
   const add = (text, fn) => { const b = document.createElement('button'); b.textContent = text; b.onclick = () => { fn(); b.blur(); }; $('spawner').append(b); };
   S.special(false);
-  KINDS.forEach((k, i) => add(k.name, () => S.spawn(i))); add('5 Turnlings', () => S.spawn(0, 5)); add('Wild wave', () => S.spawn(0, 10, true)); add('Clear all', () => send({ t: 'clear' }));
+  KINDS.forEach((k, i) => add(k.name, () => S.spawn(i))); add('5 Turnlings', () => S.spawn(0, 5)); add('Wild wave', () => S.spawn(0, 10, true)); add('Boss', () => { send({ t: 'boss' }); $('spawner').hidden = true; }); add('Clear all', () => send({ t: 'clear' }));
   $('btnSpawn').onclick = e => { $('spawner').hidden = !$('spawner').hidden; e.currentTarget.blur(); };
   return S;
 }

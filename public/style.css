@@ -93,3 +93,10 @@ h1{margin:0;font-size:clamp(44px,13vw,72px);line-height:.95;letter-spacing:-.03e
 .police{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid #ffffff2b}
 .police b{grid-column:1/3;font-size:17px}.police select{min-width:0;min-height:44px;border:0;border-radius:10px;padding:0 10px;font:inherit;background:var(--cream);color:var(--night)}
 .pigpanel .bro{grid-column:1/3;background:#ffd15c;font-size:19px;min-height:56px}
+.pigpanel .bossbtn{width:100%;margin-top:10px;background:#8b6bb5;color:#fff;font-size:17px;min-height:50px}
+#boss{position:absolute;left:50%;top:calc(66px + env(safe-area-inset-top));transform:translateX(-50%);width:min(420px,calc(100% - 340px));min-width:280px;text-align:center;font-size:14px;background:#251640d9;border-radius:12px;padding:7px 12px}
+#boss b{white-space:pre-wrap}
+#bossBar{height:14px;margin:5px 0;border-radius:7px;background:#51406b;overflow:hidden}
+#bossFill{display:block;height:100%;width:0;background:#ff8a2b;transition:width .25s}
+#hud:has(#boss:not([hidden])) #feed{top:calc(158px + env(safe-area-inset-top))!important}
+@media(max-width:700px){#boss{top:calc(172px + env(safe-area-inset-top));width:calc(100% - 24px)}#hud:has(#boss:not([hidden])) #feed{top:calc(264px + env(safe-area-inset-top))!important}}

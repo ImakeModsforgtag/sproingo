@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { checkName, randomName, uniqueName } from './names.js';
+import { Boss } from './boss.js';
 import { Sandbox } from './sandbox.js';
 import { newBody, spawnPoint, step, findWall, inHall, DOOR, HALL, SHIFT, ARENA, HALF } from './public/world.js';
 
@@ -64,7 +65,7 @@ class Room {
   send(msg) { const m = JSON.stringify(msg); for (const p of this.players.values()) if (p.ws?.readyState === 1) p.ws.send(m); }
 
   add(p) {
-    this.players.set(p.id, p);
+    this.players.set(p.id, p); this.boss?.greet(p);
     this.balanceBots();
     this.sendRoster();
   }
@@ -150,6 +151,14 @@ class Room {
       else if (p.jail && now > p.jail) this.free(p, false);
     }
   }
+  // Anyone can call the boss in Sandbox. In tag it takes the piggy menu or the owner's mod menu.
+  callBoss(p) {
+    const now = Date.now(), say = text => p.ws.send(JSON.stringify({ t: 'say', text }));
+    if (!this.box && !p.vip && !p.admin) return;
+    if (this.boss) return say('Grumblewheek is already here!');
+    if (now < (this.bossAt || 0)) return say(`Grumblewheek needs ${Math.ceil((this.bossAt - now) / 1000)} more seconds.`);
+    this.boss = new Boss(this);
+  }
   piggy(p, what, id) {
     const now = Date.now(); if (!p.vip) return;
     if (what === 'arrest') { this.arrest(p, id); return; }
@@ -179,6 +188,7 @@ class Room {
     // Phone locked, tab hidden, or inside the secret hall: out of play
     for (const p of all) { p.idle = !p.bot && now - p.lastMove > 5000; const away = p.idle || inHall(p.b) || p.jail > 0; if (away !== p.away) { p.away = away; this.ensureIt(); } }
     this.police(now);
+    if (this.boss) { this.boss.update(dt); if (this.boss.done) { this.boss = null; this.bossAt = now + 10000; } }
     if (this.box) this.box.update(dt);
     else if (this.phase === 'break') { if (this.left <= 0) this.startRound(); }
     else {
@@ -310,7 +320,9 @@ wss.on('connection', ws => {
       if (wrong >= 5) ws.close(4002, 'too many tries');
     } else if (m.t === 'do' && me) {
       if (me.admin) room.admin(me, m);
-    } else if (me && m.t === 'scan') room.scan(me);
+    } else if (me && m.t === 'boss') room.callBoss(me);
+    else if (me && m.t === 'feed') room.boss?.feed(me);
+    else if (me && m.t === 'scan') room.scan(me);
     else if (me && m.t === 'pig') room.piggy(me, m.do, m.id);
     else if (me && m.t === 'wiggle') { if (me.jail && now - me.wiggleAt > 90) { me.wiggleAt = now; if (++me.wiggles >= 15) room.free(me, true); } }
     else if (me && m.t === 'gear') { if (me.pig && [0, 1, 2, 3].includes(m.g) && m.g !== me.gear) { me.gear = m.g; room.sendRoster(); }
