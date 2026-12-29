@@ -3,7 +3,8 @@ export const WEAPONS = [
   { name: 'Seed Popper', wait: 0.12, speed: 45, drop: 0, dmg: 12, color: '#d8f06a' },
   { name: 'Berry Blaster', wait: 0.7, speed: 26, drop: 14, dmg: 75, blast: 5, color: '#ff5f7a' },
   { name: 'Puff Cannon', wait: 0.6, speed: 0, drop: 0, dmg: 5, cone: 10, color: '#d5f1ff' },
-  { name: 'Bubbler', wait: 0.35, speed: 20, drop: 0, dmg: 0, bubble: 3, color: '#a8d8ff' }
+  { name: 'Bubbler', wait: 0.35, speed: 20, drop: 0, dmg: 0, bubble: 3, color: '#a8d8ff' },
+  { name: 'Piggy Popper', wait: 0.4, speed: 24, drop: 12, dmg: 55, blast: 3.5, color: '#e8a25c', special: true }
 ];
 export const KINDS = [
   { name: 'Turnling', hp: 40, size: 1, speed: 0.35 },                                     // wanders, runs when hit

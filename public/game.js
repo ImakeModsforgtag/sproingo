@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import { createPigRoom } from './pigroom.js';
 import { makePlush } from './plush.js';
 import { createSandbox } from './sandbox-view.js';
 import { createMod } from './mod.js';
 import { makeGecko } from './gecko.js';
-import { cyls, caps, boxes, ARENA, RIM_TOP, HALF, newBody, step, findWall, solidAt } from './world.js';
+import { cyls, caps, boxes, ARENA, RIM_TOP, HALF, newBody, step, solidAt, inHall, roomBoxes, cameraBack, crossDoor, SHIFT, HALL } from './world.js';
 
 const $ = id => document.getElementById(id);
 const COLORS = ['#7cf2c4', '#ff8fb8', '#6fb7ff', '#c79bff', '#ff8a5c', '#b8e65c', '#f4ead8', '#3fc9c9'];
@@ -82,6 +83,7 @@ function buildScene() {
   const mats = { plank, log, block };
   for (const b of boxes) {
     add(new THREE.BoxGeometry(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0), mats[b.kind], (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2);
+    if (b.kind === 'arch' || b.kind === 'door') { scene.children.at(-1).visible = false; continue; }
     if (b.kind === 'plank') for (let x = b.x0 + 1; x < b.x1; x += 1.25) add(new THREE.BoxGeometry(0.07, 0.03, b.z1 - b.z0), log, x, b.y1 + 0.01, (b.z0 + b.z1) / 2);
   }
   // Grass tufts and floating spores
@@ -155,9 +157,9 @@ class Critter {
       const len = Math.max(0.1, a.coil.position.distanceTo(a.at)); a.coil.scale.set(1, 1, len); a.mitt.rotation.x = climb ? -1.35 : this.toy && a.side > 0 ? 0 : this.gun && a.side < 0 ? -pitch - (firstPerson ? 0 : 0.08) : ground ? 0.1 : -0.6;
       r.updateMatrixWorld(); a.coil.lookAt(tmp2.copy(a.at).applyMatrix4(r.matrixWorld));
     }
-    let fy = 0; for (const c of caps) if (y - HALF > c.y - 0.2 && c.y > fy && (x - c.x) ** 2 + (z - c.z) ** 2 < c.r ** 2) fy = c.y;
-    for (const b of boxes) if (y - HALF > b.y1 - 0.2 && b.y1 > fy && x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) fy = b.y1;
-    for (const c of cyls) if (y - HALF > c.y1 - 0.2 && c.y1 > fy && (x - c.x) ** 2 + (z - c.z) ** 2 < c.r ** 2) fy = c.y1;
+    const hall = inHall({ x }); let fy = 0; for (const c of hall ? [] : caps) if (y - HALF > c.y - 0.2 && c.y > fy && (x - c.x) ** 2 + (z - c.z) ** 2 < c.r ** 2) fy = c.y;
+    for (const b of hall ? roomBoxes : boxes) if (y - HALF > b.y1 - 0.2 && b.y1 > fy && x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) fy = b.y1;
+    for (const c of hall ? [] : cyls) if (y - HALF > c.y1 - 0.2 && c.y1 > fy && (x - c.x) ** 2 + (z - c.z) ** 2 < c.r ** 2) fy = c.y1;
     this.blob.position.set(x, fy + 0.04, z); this.blob.scale.setScalar(Math.max(0.3, 1.2 - (y - fy) * 0.07) * size);
   }
   remove() { scene.remove(this.root, this.blob); for (const m of this.skins) m.dispose(); this.bulbMat.dispose(); if (this.tag) { this.tag.material.map.dispose(); this.tag.material.dispose(); } }
@@ -208,11 +210,12 @@ function connect(room) {
 }
 
 function leave(why) {
-  playing = false; session = null; mod.close(); sand.enter(false); document.exitPointerLock?.(); for (const o of others.values()) o.critter.remove(); others.clear();
+  playing = false; session = null; mod.close(); pig.leave(); sand.enter(false); document.exitPointerLock?.(); for (const o of others.values()) o.critter.remove(); others.clear();
   me.critter?.remove(); me.critter = null; demo.root.visible = demo.blob.visible = true; $('hud').hidden = true; $('menu').hidden = false; $('status').textContent = why;
 }
 const sand = createSandbox({ scene, camera, me, feed, big, beep, noise, send: m => send(m) });
 const send = m => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
+const pig = createPigRoom({ scene, camera, renderer, me, sand, feed, big, beep, store, send: m => send(m), critters: () => [...(me.critter ? [[me.critter, roster.get(me.id)?.gear || 0]] : []), ...[...others].map(([id, o]) => [o.critter, roster.get(id)?.gear || 0])] });
 const mod = createMod({ me, send, players: () => [...roster].map(([id, r]) => ({ id, name: r.name + (id === me.id ? ' (me)' : r.bot ? ' (bot)' : '') })) });
 
 const setName = n => { look1.name = n; store.set('name', n); $('name').value = n; };
@@ -227,10 +230,11 @@ function onMsg(m) {
     for (const o of others.values()) o.critter.remove(); others.clear();
     me.critter?.remove(); me.critter = new Critter(look1.name, look1.color, true); roster = new Map();
     $('btnCode').textContent = 'Room ' + m.room; playing = true; $('menu').hidden = true; $('hud').hidden = false; $('status').textContent = '';
-    wantBox = m.box; sand.enter(m.box); showTouch(); resize(); announce(m.mode);
+    wantBox = m.box; sand.enter(m.box); pig.join(m.pig); showTouch(); resize(); announce(m.mode);
   } else if (['ents', 'shot', 'boom', 'pop', 'push', 'ko', 'full'].includes(m.t)) sand.message(m, performance.now());
+  else if (['scan', 'blocked', 'pigfx'].includes(m.t)) pig.message(m, performance.now());
   else if (m.t === 'roster') {
-    roster = new Map(m.ps.map(([id, name, color, bot, plush]) => [id, { name, color, bot, plush }])); mod.refresh();
+    roster = new Map(m.ps.map(([id, name, color, bot, plush, gear]) => [id, { name, color, bot, plush, gear }])); mod.refresh();
     for (const [id, o] of others) if (!roster.has(id)) { o.critter.remove(); others.delete(id); }
     me.critter.hold(!!roster.get(me.id)?.plush);
     for (const [id, r] of roster) others.get(id)?.critter.rename(r.name + (r.bot ? ' (bot)' : ''));
@@ -248,13 +252,13 @@ function onMsg(m) {
     drawHud();
   } else if (m.t === 'tp') { const b = me.body; [b.x, b.y, b.z] = m.p; b.vx = b.vy = b.vz = 0; }
   else if (m.t === 'admin') mod.answer(m.ok);
-  else if (m.t === 'named') { setName(m.name); feed('The room owner changed your name to ' + m.name); }
+  else if (m.t === 'named') { pig.join(false); setName(m.name); feed('The room owner changed your name to ' + m.name); }
   else if (m.t === 'world') { me.body.gravMul = m.grav; feed(m.grav < 1 ? 'Low gravity!' : m.grav > 1 ? 'Heavy gravity!' : 'Gravity is back to normal'); }
   else if (m.t === 'fz') { me.frozen = m.on; big(m.on ? 'Frozen!' : 'Unfrozen!', '', 1500); }
   else if (m.t === 'round') announce(m.mode);
   else if (m.t === 'tag') {
     if (m.who === me.id) { big("You're glowing!", m.by ? nameOf(m.by) + ' got you. Go tag someone!' : 'Go tag someone!'); sfx.tag(); navigator.vibrate?.(120); }
-    else if (m.by === me.id) { big('Got ' + nameOf(m.who) + '!', '+10 points', 1300); sfx.got(); navigator.vibrate?.(40); }
+    else if (m.by === me.id) { big('Got ' + nameOf(m.who) + '!', '+10 points', 1300); sfx.got(); pig.earn(10); navigator.vibrate?.(40); }
     if (m.by) feed(`${nameOf(m.by)} tagged ${nameOf(m.who)}`);
   } else if (m.t === 'end') {
     const top = m.rank[0], place = m.rank.findIndex(r => r[0] === me.id) + 1;
@@ -286,11 +290,11 @@ addEventListener('keydown', e => {
   if (!playing || e.target.tagName === 'INPUT') return;
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.repeat) return; keys.add(e.code);
-  if (e.code === 'Space') jumpTap = true; if (e.code === 'KeyV') toggleCam(); if (sand.on) sandKey(e.code); if (e.code === 'KeyM') toggleMute();
+  if (e.code === 'Space') jumpTap = true; if (e.code === 'KeyV') toggleCam(); if (e.code === 'KeyG') pig.act(); if (sand.on) sandKey(e.code); if (e.code === 'KeyM') toggleMute();
 });
 addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'KeyF') sand.hold = false; });
 function sandKey(c) {
-  if (/^Digit[1-4]$/.test(c)) sand.pick(+c[5] - 1); else if (c === 'KeyF') sand.hold = true;
+  if (/^Digit[1-5]$/.test(c)) sand.pick(+c[5] - 1); else if (c === 'KeyF') sand.hold = true;
   else if (c === 'KeyE') { $('spawner').hidden = !$('spawner').hidden; if (!$('spawner').hidden) document.exitPointerLock?.(); }
   else { const k = ['KeyZ', 'KeyX', 'KeyC', 'KeyT', 'KeyB'].indexOf(c); if (k >= 0) sand.spawn(k); }
 }
@@ -385,14 +389,16 @@ function control() {
   const side = stick.x + k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft'), fwd = -stick.y + k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown');
   const s = Math.sin(me.yaw), c = Math.cos(me.yaw);
   if (me.frozen) { jumpTap = false; return { mx: 0, mz: 0, jump: false, grab: false }; }
-  const inp = { speed: me.speed || 1, mx: s * fwd - c * side, mz: c * fwd + s * side, jump: jumpTap, grab: grabMouse || grabTouch || keys.has('ShiftLeft') || keys.has('ShiftRight') };
+  const inp = { speed: (me.speed || 1) * (me.zoom > performance.now() ? 1.4 : 1), mx: s * fwd - c * side, mz: c * fwd + s * side, jump: jumpTap, grab: grabMouse || grabTouch || keys.has('ShiftLeft') || keys.has('ShiftRight') };
   jumpTap = false; return inp;
 }
 // Mod menu flying: Space or JUMP goes up, Shift or GRAB goes down
 function flyStep(b) {
   const i = control(), l = Math.max(1, Math.hypot(i.mx, i.mz)), v = 13 * (me.speed || 1), up = (jumpHeld || keys.has('Space') ? 1 : 0) - (i.grab ? 1 : 0);
-  b.x += i.mx / l * v * STEP; b.z += i.mz / l * v * STEP; b.y = Math.max(HALF, Math.min(35, b.y + up * 10 * STEP));
-  const r = Math.hypot(b.x, b.z), lim = ARENA - 0.5; if (r > lim) { b.x *= lim / r; b.z *= lim / r; }
+  const oldZ = b.z; b.x += i.mx / l * v * STEP; b.z += i.mz / l * v * STEP; b.y = Math.max(HALF, Math.min(35, b.y + up * 10 * STEP));
+  b.crossed = crossDoor(b, oldZ);
+  if (inHall(b)) { b.x = Math.max(HALL.x - HALL.half + .5, Math.min(HALL.x + HALL.half - .5, b.x)); b.z = Math.max(.5 - HALL.long, Math.min(b.door && Math.abs(b.x - HALL.x) < 1 && b.y < 2.4 ? .5 : -.5, b.z)); b.y = Math.min(HALL.high - .7, b.y); }
+  else { const r = Math.hypot(b.x, b.z), lim = ARENA - 0.5; if (r > lim) { b.x *= lim / r; b.z *= lim / r; } }
   b.vx = b.vy = b.vz = 0; b.ground = false; b.cling = null; b.event = null;
 }
 function frame(now) {
@@ -409,6 +415,7 @@ function frame(now) {
   const b = me.body; acc += dt;
   while (acc >= STEP) {
     acc -= STEP; prev.x = b.x; prev.y = b.y; prev.z = b.z; if (me.fly && !me.frozen) flyStep(b); else step(b, control(), STEP);
+    if (b.crossed) { prev.x += SHIFT.x * b.crossed; prev.z += SHIFT.z * b.crossed; const r = me.critter.root.position; r.x += SHIFT.x * b.crossed; r.z += SHIFT.z * b.crossed; b.crossed = 0; }
     if (b.y > 38) { b.y = 38; b.vy = Math.min(0, b.vy); }
     if (b.event) { sfx[b.event]?.(); if (b.event === 'bounce') { let n = null, d = 9; for (const q of bouncers) { const e = Math.hypot(q.c.x - b.x, q.c.z - b.z); if (e < d) { d = e; n = q; } } if (n) n.t = 1; } }
   }
@@ -424,7 +431,8 @@ function frame(now) {
   const at = now - 120; let near = 99;
   for (const o of others.values()) {
     const s = o.snaps; if (!s.length) continue; let i = s.length - 1; while (i > 0 && s[i].at > at) i--;
-    const p = s[i], q = s[Math.min(i + 1, s.length - 1)], k = q.at > p.at ? Math.max(0, Math.min(1, (at - p.at) / (q.at - p.at))) : 0;
+    const p = s[i], q = s[Math.min(i + 1, s.length - 1)]; let k = q.at > p.at ? Math.max(0, Math.min(1, (at - p.at) / (q.at - p.at))) : 0;
+    if (Math.abs(p.x - q.x) > 500) k = 1;
     const ox = p.x + (q.x - p.x) * k, oy = p.y + (q.y - p.y) * k, oz = p.z + (q.z - p.z) * k;
     if (o.critter.root.visible) { o.critter.update(dt, ox, oy, oz, q.r, !!(q.f & 2), !!(q.f & 4), false); if (o.critter.it && !me.it) near = Math.min(near, Math.hypot(ox - x, oy - y, oz - z)); }
   }
@@ -434,14 +442,14 @@ function frame(now) {
   const cp = Math.cos(me.pitch), dx = Math.sin(me.yaw) * cp, dy = Math.sin(me.pitch), dz = Math.cos(me.yaw) * cp;
   if (me.first) camera.position.set(x, y + 0.45, z);
   else {
-    let d = 0.3; const big = Math.max(1, me.critter.size), cy = y + 0.95 * big; while (d < 4.8 * big && !solidAt(x - dx * d, cy - dy * d, z - dz * d, !!b.cling)) d += 0.15;
-    d = Math.max(0.5, d - 0.25); camDist = d < camDist ? d : camDist + (d - camDist) * Math.min(1, dt * 6);
-    camera.position.set(x - dx * camDist, cy - dy * camDist, z - dz * camDist); me.critter.root.visible = camDist > 0.9;
+    let d; const big = Math.max(1, me.critter.size), cy = y + 0.95 * big;
+    d = Math.max(0.5, cameraBack({ x, y: cy, z }, { x: dx, y: dy, z: dz }, 4.8 * big, pig.open, !!b.cling).d - 0.25); camDist = d < camDist ? d : camDist + (d - camDist) * Math.min(1, dt * 6);
+    const at = cameraBack({ x, y: cy, z }, { x: dx, y: dy, z: dz }, camDist, pig.open, !!b.cling); camera.position.set(at.x, at.y, at.z); me.critter.root.visible = camDist > 0.9;
   }
   if (me.first) me.critter.root.visible = true;
   camera.lookAt(camera.position.x + dx, camera.position.y + dy, camera.position.z + dz);
-  camera.updateMatrixWorld(); sand.frame(dt, now, isTouch); if (sand.on) sand.shakeCam(dt);
-  renderer.render(scene, camera);
+  camera.updateMatrixWorld(); sand.frame(dt, now, isTouch); if (sand.on) sand.shakeCam(dt); pig.frame(dt, now);
+  pig.render();
 }
 requestAnimationFrame(frame);
-if (location.hostname === 'localhost') window.__sproingo = { me, sand, others, get snap() { return snap; }, renderer };
+if (location.hostname === 'localhost') window.__sproingo = { me, sand, pig, others, get snap() { return snap; }, renderer };

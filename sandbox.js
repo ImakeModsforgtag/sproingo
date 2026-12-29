@@ -1,5 +1,5 @@
 // SANDBOX, server side: NPCs, blaster shots and explosions. The server decides every hit.
-import { newBody, spawnPoint, step, findWall, solidAt, ARENA, HALF } from './public/world.js';
+import { newBody, spawnPoint, step, findWall, solidAt, ARENA, HALF, inHall } from './public/world.js';
 import { WEAPONS, KINDS, BERRY } from './public/arsenal.js';
 
 const MAX_NPCS = 40, MAX_BERRIES = 30;
@@ -24,9 +24,10 @@ export class Sandbox {
 
   message(me, m) {
     const now = Date.now();
-    if (m.t === 'w') { if (valid(WEAPONS, m.w)) me.weapon = m.w; return; }
+    if (m.t === 'w') { if (valid(WEAPONS, m.w) && (!WEAPONS[m.w].special || me.pig)) me.weapon = m.w; return; }
     if (m.t === 'clear') { this.ents.clear(); return; }
     if (m.t === 'spawn') {
+      if (inHall(me.b)) return;
       if (!valid(KINDS, m.k) || !Array.isArray(m.p) || !m.p.every(Number.isFinite) || m.p.length !== 3 || now < (me.nextSpawn || 0)) return;
       me.nextSpawn = now + 90; const n = Math.max(1, Math.min(10, Math.trunc(Number(m.n)) || 1));
       for (let i = 0; i < n; i++) {
@@ -37,7 +38,7 @@ export class Sandbox {
     }
     if (m.t === 'fire') {
       const w = valid(WEAPONS, m.w) && WEAPONS[m.w], d = m.d;
-      if (!w || !Array.isArray(d) || d.length !== 3 || !d.every(Number.isFinite) || now < (me.nextFire || 0) || me.frozen) return;
+      if (!w || (w.special && !me.pig) || !Array.isArray(d) || d.length !== 3 || !d.every(Number.isFinite) || now < (me.nextFire || 0) || me.frozen) return;
       const l = Math.hypot(...d); if (l < 0.01) return;
       me.nextFire = now + w.wait * 1000 * 0.8; me.weapon = m.w;
       const v = d.map(c => c / l), p = [me.b.x, me.b.y + 0.35, me.b.z];
@@ -66,6 +67,7 @@ export class Sandbox {
   at(b) { return [+b.x.toFixed(1), +b.y.toFixed(1), +b.z.toFixed(1)]; }
   hurtPlayer(p, n) {
     const now = Date.now(); if (p.safe || p.away || now < (p.guard || 0)) return;
+    if (p.gear & 1) n *= 0.5;
     p.hp -= n; p.hurtAt = now; if (p.hp > 0) return;
     const [x, y, z] = spawnPoint(); p.hp = 100; p.guard = now + 2500; p.freePass = now + 1500;
     this.room.send({ t: 'ko', id: p.id, p: this.at(p.b) }); Object.assign(p.b, { x, y, z }); p.ws?.send(JSON.stringify({ t: 'tp', p: [x, y, z] }));
@@ -88,7 +90,7 @@ export class Sandbox {
 
   update(dt) {
     const now = Date.now(), players = [...this.room.players.values()];
-    for (const p of players) { p.away = now - p.lastMove > 5000; if (p.hp < 100 && now - (p.hurtAt || 0) > 4000) p.hp = Math.min(100, p.hp + 12 * dt); }
+    for (const p of players) { if (p.hp < 100 && now - (p.hurtAt || 0) > 4000) p.hp = Math.min(100, p.hp + 12 * dt); }
     for (const e of [...this.ents.values()]) if (this.ents.has(e.id)) this.think(e, players, dt);
     this.shots = this.shots.filter(s => this.fly(s, dt));
     if (this.tick++ % 2 === 0) this.room.send({ t: 'ents', e: [...this.ents.values()].map(e => [e.id, e.kind, +e.b.x.toFixed(2), +e.b.y.toFixed(2), +e.b.z.toFixed(2), +e.yaw.toFixed(1), +(e.hp / KINDS[e.kind].hp).toFixed(2), e.bubble > 0 ? 1 : 0]) });

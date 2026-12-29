@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { checkName, randomName, uniqueName } from './names.js';
 import { Sandbox } from './sandbox.js';
-import { newBody, spawnPoint, step, findWall, ARENA, HALF } from './public/world.js';
+import { newBody, spawnPoint, step, findWall, inHall, DOOR, HALL, SHIFT, ARENA, HALF } from './public/world.js';
 
 // ---- Settings you can change ----
 const PORT = process.env.PORT || 3000;
@@ -26,6 +26,8 @@ const ADMIN_ON = ADMIN_KEY.length >= 8;
 const hash = s => createHash('sha256').update(String(s)).digest();
 const GIFT = '51fcefecb82f715edb0c052b4d39d96d1c057e88d5c847940170a17f3d256b41';
 const giftOk = c => typeof c === 'string' && c.length < 20 && hash(c).toString('hex') === GIFT;
+const PIG = 'cc9bd64953b0b3134a3f2331d9913cb64bede964b25046224f981270a3e29f8c';
+const isPig = name => hash(name.toLowerCase()).toString('hex') === PIG;
 const keyOk = k => ADMIN_ON && timingSafeEqual(hash(k), hash(ADMIN_KEY));
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
@@ -82,7 +84,7 @@ class Room {
     this.ensureIt();
   }
   sendRoster() {
-    this.send({ t: 'roster', ps: [...this.players.values()].map(p => [p.id, p.name, p.color, p.bot ? 1 : 0, p.plush ? 1 : 0]) });
+    this.send({ t: 'roster', ps: [...this.players.values()].map(p => [p.id, p.name, p.color, p.bot ? 1 : 0, p.plush ? 1 : 0, p.gear]) });
   }
   // Somebody present must always be It
   ensureIt() {
@@ -100,8 +102,9 @@ class Room {
     const move = (who, to) => {
       const y = to.b.y + 0.3, a = Math.random() * 6.28;
       let x = to.b.x + Math.cos(a) * 2.5, z = to.b.z + Math.sin(a) * 2.5; const r = Math.hypot(x, z);
-      if (r > ARENA - 1) { x *= (ARENA - 1) / r; z *= (ARENA - 1) / r; }
-      Object.assign(who.b, { x, y, z, vx: 0, vy: 0, vz: 0 }); who.freePass = now + 1500; who.freezeTag = Math.max(who.freezeTag, now + 1500);
+      if (inHall(to.b)) { x = Math.max(HALL.x - 10, Math.min(HALL.x + 10, x)); z = Math.max(1 - HALL.long, Math.min(-1, z)); }
+      else if (r > ARENA - 1) { x *= (ARENA - 1) / r; z *= (ARENA - 1) / r; }
+      Object.assign(who.b, { x, y, z, vx: 0, vy: 0, vz: 0 }); who.freePass = now + 1500; if (inHall(to.b)) { who.vip = true; who.ws?.send('{"t":"scan","ok":true}'); } who.freezeTag = Math.max(who.freezeTag, now + 1500);
       if (who.ws) who.ws.send(JSON.stringify({ t: 'tp', p: [x, y, z] }));
     };
     switch (m.do) {
@@ -112,7 +115,7 @@ class Room {
         p.it = false; const rest = [...this.players.values()].filter(o => o !== p && !o.away);
         if (rest.length && !rest.some(o => o.it)) this.makeIt(rest[rand(rest.length)], null, now);
       } break;
-      case 'rename': p.name = uniqueName(randomName(), this.names()); p.ws?.send(JSON.stringify({ t: 'named', name: p.name })); this.sendRoster(); break;
+      case 'rename': p.name = uniqueName(randomName(), this.names()); p.pig = p.vip = false; p.gear = 0; p.ws?.send(JSON.stringify({ t: 'named', name: p.name })); this.sendRoster(); break;
       case 'goto': if (p !== me) move(me, p); break;
       case 'bring': if (p !== me) move(p, me); break;
       case 'freeze': if (p !== me) { p.frozen = !p.frozen; p.ws?.send(JSON.stringify({ t: 'fz', on: p.frozen })); } break;
@@ -124,6 +127,19 @@ class Room {
       case 'bots': this.fill = Math.max(2, Math.min(12, Math.round(v))); this.balanceBots(); this.sendRoster(); break;
     }
   }
+  // The eye at the secret door
+  scan(p) {
+    const now = Date.now(); if (now - p.scanAt < 2000 || Math.hypot(p.b.x - DOOR.x, p.b.z - DOOR.z) > 7) return;
+    p.scanAt = now; p.vip = p.pig; p.ws.send(JSON.stringify({ t: 'scan', ok: p.vip })); if (p.vip) return;
+    p.ws.send('{"t":"push","v":[0,9,13]}');
+    if (this.phase === 'play' && !p.it) { if (this.mode === 'classic') for (const o of this.players.values()) o.it = false; this.makeIt(p, null, now); }
+  }
+  piggy(p, what) {
+    const now = Date.now(); if (!p.vip) return;
+    if (what === 'tiny' || what === 'normal') { p.size = what === 'tiny' ? 0.55 : 1; return; }
+    if (!['stampede', 'rain', 'buddies', 'wheek'].includes(what) || now - p.pigAt < 3000) return;
+    p.pigAt = now; this.send({ t: 'pigfx', do: what });
+  }
   makeIt(p, by, now) {
     p.it = true; p.freezeTag = now + 1500; p.lastBy = by ? by.id : 0;
     this.send({ t: 'tag', who: p.id, by: by ? by.id : 0 });
@@ -131,7 +147,7 @@ class Room {
   startRound() {
     this.mode = this.mode === 'classic' ? 'spread' : 'classic';
     this.phase = 'play'; this.left = ROUND_SECONDS;
-    for (const p of this.players.values()) { p.it = false; p.score = 0; p.tags = 0; }
+    for (const p of this.players.values()) { p.it = false; p.score = 0; p.tags = 0; p.shield = 1; }
     this.send({ t: 'round', mode: this.mode });
     this.ensureIt();
   }
@@ -143,12 +159,12 @@ class Room {
   update(dt) {
     const now = Date.now(), all = [...this.players.values()];
     this.left -= dt;
+    // Phone locked, tab hidden, or inside the secret hall: out of play
+    for (const p of all) { p.idle = !p.bot && now - p.lastMove > 5000; const away = p.idle || inHall(p.b); if (away !== p.away) { p.away = away; this.ensureIt(); } }
     if (this.box) this.box.update(dt);
     else if (this.phase === 'break') { if (this.left <= 0) this.startRound(); }
     else {
       for (const p of all) {
-        const away = !p.bot && now - p.lastMove > 5000;   // phone locked or tab hidden
-        if (away !== p.away) { p.away = away; this.ensureIt(); }
         if (!p.it && !p.away) p.score += dt;              // 1 point per second untagged
       }
       this.checkTags(all, now);
@@ -159,7 +175,7 @@ class Room {
     this.send({
       t: 'snap', left: Math.max(0, Math.ceil(this.left)), phase: this.phase, mode: this.mode,
       ps: all.map(p => [p.id, +p.b.x.toFixed(2), +p.b.y.toFixed(2), +p.b.z.toFixed(2), +p.yaw.toFixed(2),
-        (p.it ? 1 : 0) | (p.climb ? 2 : 0) | (p.ground ? 4 : 0) | (p.away ? 8 : 0), Math.round(p.score), p.size, Math.ceil(p.hp), p.weapon])
+        (p.it ? 1 : 0) | (p.climb ? 2 : 0) | (p.ground ? 4 : 0) | (p.idle ? 8 : 0), Math.round(p.score), p.size, Math.ceil(p.hp), p.weapon])
     });
   }
   checkTags(all, now) {
@@ -168,6 +184,7 @@ class Room {
       for (const b of all) {
         if (b.it || b.away || b.safe || (this.mode === 'classic' && a.lastBy === b.id && now < a.freezeTag + 1500)) continue;
         if (Math.hypot(a.b.x - b.b.x, a.b.y - b.b.y, a.b.z - b.b.z) > TAG_REACH) continue;
+        if (b.gear & 1 && b.shield) { b.shield = 0; a.freezeTag = now + 1500; b.ws?.send('{"t":"blocked","me":1}'); a.ws?.send('{"t":"blocked"}'); return; }
         a.score += 10; a.tags++;
         if (this.mode === 'classic') a.it = false;
         this.makeIt(b, a, now);
@@ -180,7 +197,7 @@ class Room {
 function makePlayer(ws, name, color, bot) {
   const [x, y, z] = spawnPoint();
   return { id: nextId++, ws, name, color, bot, b: newBody(x, y, z), yaw: 0, it: false, score: 0, tags: 0,
-    freezeTag: 0, lastBy: 0, size: 1, hp: 100, weapon: 0, safe: false, frozen: false, admin: false, freePass: 0, away: false, climb: false, ground: true, lastMove: Date.now(), budget: 40, budgetAt: Date.now(),
+    freezeTag: 0, lastBy: 0, gear: 0, shield: 1, pig: false, vip: false, scanAt: 0, pigAt: 0, idle: false, size: 1, hp: 100, weapon: 0, safe: false, frozen: false, admin: false, freePass: 0, away: false, climb: false, ground: true, lastMove: Date.now(), budget: 40, budgetAt: Date.now(),
     ai: { wx: 0, wz: 0, wanderT: 0, stuck: 0, side: 1, sideT: 0, skill: 0.78 + Math.random() * 0.14 } };
 }
 
@@ -263,8 +280,8 @@ wss.on('connection', ws => {
       room = r;
       const checked = checkName(m.name), name = uniqueName(checked.name, r.names());
       me = makePlayer(ws, name, Math.abs(Math.trunc(Number(m.color) || 0)) % 8, false);
-      const gift = giftOk(r.code); me.plush = m.plush !== 0 && (gift || giftOk(m.gift));
-      ws.send(JSON.stringify({ t: 'hi', gift, id: me.id, name, why: checked.why, room: r.code, isPrivate: r.isPrivate, pos: [me.b.x, me.b.y, me.b.z], box: !!r.box, mode: r.mode, grav: r.grav }));
+      me.pig = isPig(name); const gift = giftOk(r.code); me.plush = m.plush !== 0 && (gift || giftOk(m.gift));
+      ws.send(JSON.stringify({ t: 'hi', gift, pig: me.pig, id: me.id, name, why: checked.why, room: r.code, isPrivate: r.isPrivate, pos: [me.b.x, me.b.y, me.b.z], box: !!r.box, mode: r.mode, grav: r.grav }));
       r.add(me);
     } else if (m.t === 'admin' && me) {
       if (wrong >= 5) return;
@@ -274,6 +291,9 @@ wss.on('connection', ws => {
       if (wrong >= 5) ws.close(4002, 'too many tries');
     } else if (m.t === 'do' && me) {
       if (me.admin) room.admin(me, m);
+    } else if (me && m.t === 'scan') room.scan(me);
+    else if (me && m.t === 'pig') room.piggy(me, m.do);
+    else if (me && m.t === 'gear') { if (me.pig && [0, 1, 2, 3].includes(m.g) && m.g !== me.gear) { me.gear = m.g; room.sendRoster(); }
     } else if (me && room.box && ['fire', 'spawn', 'clear', 'w'].includes(m.t)) {
       room.box.message(me, m);
     } else if (m.t === 'm' && me) {
@@ -281,8 +301,10 @@ wss.on('connection', ws => {
       if (!Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite) || !Number.isFinite(m.r)) return;
       // Movement allowance: stops teleport cheats but forgives laggy phones
       me.budget = Math.min(60, me.budget + (now - me.budgetAt) / 1000 * 40); me.budgetAt = now;
-      const d = Math.hypot(p[0] - me.b.x, p[1] - me.b.y, p[2] - me.b.z);
-      const ok = (me.admin || now < me.freePass || d <= me.budget) && Math.hypot(p[0], p[2]) < ARENA + 0.5 && p[1] > HALF - 0.3 && p[1] < 40;
+      const inside = p[0] > 500, k = inside === inHall(me.b) ? 0 : inside ? 1 : -1;      // going through the secret door is not a teleport
+      const d = Math.hypot(p[0] - me.b.x - SHIFT.x * k, p[1] - me.b.y, p[2] - me.b.z - SHIFT.z * k);
+      const place = inside ? me.vip && Math.abs(p[0] - HALL.x) < HALL.half && p[2] < 0.6 && p[2] > -HALL.long && p[1] < HALL.high : Math.hypot(p[0], p[2]) < ARENA + 0.5;
+      const ok = (me.admin || now < me.freePass || d <= me.budget) && place && p[1] > HALF - 0.3 && p[1] < 40;
       me.lastMove = now;
       if (!ok) { ws.send(JSON.stringify({ t: 'tp', p: [me.b.x, me.b.y, me.b.z] })); return; }
       me.budget = Math.max(0, me.budget - d);

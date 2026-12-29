@@ -48,6 +48,7 @@ function makeGun(w) {
   if (w === 1) { tube(0.14, 0.17, 0.6, M.coral, 0.3, 0.14); tube(0.19, 0.24, 0.16, M.metal, 0.64, 0.14); part(g, leaf, M.leaf, [0, 0.33, 0.12], [0.6, 0.3, 1.2]); }
   if (w === 2) { M.horn ??= lam('#fff0cf', { side: THREE.DoubleSide }); tube(0.08, 0.12, 0.35, M.horn, 0.2, 0.14); tube(0.12, 0.33, 0.35, M.horn, 0.54, 0.14); part(g, ball(0.16), M.sky, [0, 0.14, 0], [1, 1, 1.1]); }
   if (w === 3) { tube(0.05, 0.05, 0.4, M.sky, 0.25, 0.13); part(g, ball(0.13), M.bubble, [0, 0.28, 0.12]); part(g, new THREE.TorusGeometry(0.15, 0.03, 8, 20), M.metal, [0, 0.13, 0.56]); }
+  if (w === 4) { tube(0.15, 0.17, 0.55, M.wood, 0.3, 0.16); tube(0.2, 0.22, 0.12, M.metal, 0.6, 0.16); part(g, ball(0.2), M.cream, [0, 0.33, 0.12], [0.8, 0.75, 1.2]); for (const s of [-1, 1]) { part(g, ball(0.07), M.wood, [s * 0.12, 0.45, 0.2], [1, 0.8, 0.4]); part(g, ball(0.03, 6, 6), M.dark, [s * 0.1, 0.37, 0.33]); } }
   joinParts(g, 'gun' + w); return g;
 }
 
@@ -66,7 +67,9 @@ export function createSandbox({ scene, camera, me, send, feed, big, beep, noise 
     S.on = on; S.hold = false; bits.visible = on; for (const e of S.ents.values()) drop(e); S.ents.clear(); for (const s of shots) scene.remove(s.m); shots.length = 0;
     document.body.classList.toggle('box', on); $('bar').hidden = !on; $('tFire').hidden = !on; $('spawner').hidden = true; if (on) S.pick(S.weapon);
   };
-  S.pick = w => { S.weapon = (w + WEAPONS.length) % WEAPONS.length; [...$('guns').children].forEach((b, i) => b.setAttribute('aria-pressed', i === S.weapon)); $('gunName').textContent = WEAPONS[S.weapon].name; send({ t: 'w', w: S.weapon }); };
+  // The fifth blaster only shows for its owner
+  let extra = false; S.special = on => { extra = on; $('guns').lastChild.hidden = !on; if (!on && WEAPONS[S.weapon].special) S.weapon = 0; };
+  S.pick = w => { const n = WEAPONS.length - (extra ? 0 : 1); S.weapon = (w + n) % n; [...$('guns').children].forEach((b, i) => b.setAttribute('aria-pressed', i === S.weapon)); $('gunName').textContent = WEAPONS[S.weapon].name; send({ t: 'w', w: S.weapon }); };
   // Give a gecko the right blaster in its right hand
   S.arm = (critter, w) => { if (critter.gunId === w) return; if (critter.gun) critter.arms[0].mitt.remove(critter.gun); critter.gunId = w; critter.gun = w >= 0 ? makeGun(w) : null; if (critter.gun) critter.arms[0].mitt.add(critter.gun); };
 
@@ -79,8 +82,8 @@ export function createSandbox({ scene, camera, me, send, feed, big, beep, noise 
   function draw(w, p, d) {
     const W = WEAPONS[w];
     if (W.cone) { for (let i = 1; i < 4; i++) flash(p.clone().addScaledVector(d, i * 2), 0.5 + i * 0.5, '#e6f7ff', 0.2 + i * 0.07); burst(p.clone().addScaledVector(d, 1.5), 10, ['#fff', '#d5f1ff'], 9, 0.7); beep(160, 60, 0.25, 'triangle', 0.2); return; }
-    const m = new THREE.Mesh(w === 3 ? ball(0.3) : berry, w === 3 ? M.bubble : w === 1 ? M.coral : M.metal); m.scale.setScalar(w === 0 ? 0.32 : w === 1 ? 0.75 : 1); m.position.copy(p).addScaledVector(d, 0.6); scene.add(m); shots.push({ m, v: d.clone().multiplyScalar(W.speed), drop: W.drop, life: 2.5, w });
-    if (w === 0) beep(700, 300, 0.06, 'square', 0.04); if (w === 1) beep(220, 90, 0.18, 'triangle', 0.18); if (w === 3) beep(500, 1000, 0.12, 'sine', 0.1);
+    const m = new THREE.Mesh(w === 3 ? ball(0.3) : berry, w === 3 ? M.bubble : w === 1 ? M.coral : w === 4 ? M.cream : M.metal); m.scale.setScalar(w === 0 ? 0.32 : w === 1 || w === 4 ? 0.75 : 1); m.position.copy(p).addScaledVector(d, 0.6); scene.add(m); shots.push({ m, v: d.clone().multiplyScalar(W.speed), drop: W.drop, life: 2.5, w });
+    if (w === 0) beep(700, 300, 0.06, 'square', 0.04); if (w === 1) beep(220, 90, 0.18, 'triangle', 0.18); if (w === 3) beep(500, 1000, 0.12, 'sine', 0.1); if (w === 4) beep(700, 1700, 0.2, 'sine', 0.1);
   }
   S.spawn = (k, n = 1, mix = false) => { const p = aim(false), b = me.body, d = Math.hypot(p.x - b.x, p.z - b.z); if (d > 25) { p.x = b.x + (p.x - b.x) / d * 14; p.z = b.z + (p.z - b.z) / d * 14; p.y = 1; } send({ t: 'spawn', k, n, mix, p: [p.x, Math.max(0.6, p.y), p.z] }); beep(300, 600, 0.12, 'sine', 0.1); };
 
@@ -116,7 +119,7 @@ export function createSandbox({ scene, camera, me, send, feed, big, beep, noise 
     for (let i = shots.length - 1; i >= 0; i--) {
       const s = shots[i], o = s.m.position; s.life -= dt; s.v.y -= s.drop * dt; let end = s.life <= 0; const n = Math.ceil(s.v.length() * dt / 0.4);
       for (let j = 0; j < n && !end; j++) { o.addScaledVector(s.v, dt / n); if (solidAt(o.x, o.y, o.z)) end = true; else for (const e of S.ents.values()) if (e.root.position.distanceTo(o) < 0.8 * KINDS[e.kind].size) { end = true; break; } }
-      if (end) { if (s.w !== 1) burst(o, 4, [WEAPONS[s.w].color], 4, 0.5); scene.remove(s.m); shots.splice(i, 1); }
+      if (end) { if (!WEAPONS[s.w].blast) burst(o, 4, [WEAPONS[s.w].color], 4, 0.5); scene.remove(s.m); shots.splice(i, 1); }
     }
     for (let i = flashes.length - 1; i >= 0; i--) { const f = flashes[i]; f.life -= dt; const k = 1 - f.life / f.t; if (k >= 1) { scene.remove(f.m); f.m.material.dispose(); flashes.splice(i, 1); continue; } f.m.scale.setScalar(f.r * (1 - (1 - k) ** 3)); f.m.material.opacity = 0.75 * (1 - k); }
     dust.forEach((d, i) => { d.life = Math.max(0, d.life - dt); d.v.y -= 18 * dt; d.p.addScaledVector(d.v, dt); if (d.p.y < 0.1) { d.p.y = 0.1; d.v.multiplyScalar(0.5); d.v.y *= -0.6; } O.position.copy(d.p); O.rotation.set(d.life * 9, i, d.life * 7); O.scale.setScalar(d.s * Math.min(1, d.life * 3)); O.updateMatrix(); bits.setMatrixAt(i, O.matrix); }); bits.instanceMatrix.needsUpdate = true;
@@ -125,6 +128,7 @@ export function createSandbox({ scene, camera, me, send, feed, big, beep, noise 
 
   WEAPONS.forEach((w, i) => { const b = document.createElement('button'); b.style.setProperty('--c', w.color); b.textContent = i + 1; b.title = w.name; b.setAttribute('aria-label', w.name); b.onclick = () => { S.pick(i); b.blur(); }; $('guns').append(b); });
   const add = (text, fn) => { const b = document.createElement('button'); b.textContent = text; b.onclick = () => { fn(); b.blur(); }; $('spawner').append(b); };
+  S.special(false);
   KINDS.forEach((k, i) => add(k.name, () => S.spawn(i))); add('5 Turnlings', () => S.spawn(0, 5)); add('Wild wave', () => S.spawn(0, 10, true)); add('Clear all', () => send({ t: 'clear' }));
   $('btnSpawn').onclick = e => { $('spawner').hidden = !$('spawner').hidden; e.currentTarget.blur(); };
   return S;
