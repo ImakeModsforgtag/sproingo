@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { makePlush } from './plush.js';
 import { createSandbox } from './sandbox-view.js';
 import { createMod } from './mod.js';
 import { makeGecko } from './gecko.js';
@@ -119,6 +120,10 @@ class Critter {
     if (this.tag) { this.root.remove(this.tag); this.tag.material.map.dispose(); this.tag.material.dispose(); }
     this.tag = label(name); this.root.add(this.tag);
   }
+  hold(on) {
+    if (on === !!this.toy) return; if (!on) { this.arms[1].mitt.remove(this.toy); this.toy = null; return; }
+    this.toy = makePlush(); this.toy.position.set(0, 0.1, 0.04); this.arms[1].mitt.add(this.toy);
+  }
   setIt(on) {
     this.it = on; for (const m of this.skins) { m.color.set(on ? '#ffd15c' : this.base); m.emissive.set(on ? '#b04c0c' : '#000'); } this.bulbMat.emissive.set(on ? '#ff5a2c' : '#000');
   }
@@ -144,9 +149,10 @@ class Critter {
       else tmp.set(a.side * 0.95, 0.45 + s * 0.08, 0.25);
       if (firstPerson && !climb) { tmp.y += 0.3; tmp.z += 0.95; tmp.x *= 0.85; }
       if (this.gun && a.side < 0 && !climb) tmp.set(firstPerson ? -0.4 : -0.95, firstPerson ? 0.12 : 0.1, firstPerson ? 0.75 : 0.35);
+      if (this.toy && a.side > 0 && !climb) tmp.set(firstPerson ? 0.55 : 0.9, (firstPerson ? -0.12 : 0) + Math.abs(Math.sin(this.phase)) * 0.06 * run, firstPerson ? 0.95 : 0.35);
       a.at.lerp(tmp, Math.min(1, dt * 18)); a.mitt.position.copy(a.at);
       a.coil.position.set(a.side * (firstPerson ? 0.5 : 0.34), firstPerson ? -0.2 : 0.02 + this.head.position.y, 0.05);
-      const len = Math.max(0.1, a.coil.position.distanceTo(a.at)); a.coil.scale.set(1, 1, len); a.mitt.rotation.x = climb ? -1.35 : this.gun && a.side < 0 ? -pitch - (firstPerson ? 0 : 0.08) : ground ? 0.1 : -0.6;
+      const len = Math.max(0.1, a.coil.position.distanceTo(a.at)); a.coil.scale.set(1, 1, len); a.mitt.rotation.x = climb ? -1.35 : this.toy && a.side > 0 ? 0 : this.gun && a.side < 0 ? -pitch - (firstPerson ? 0 : 0.08) : ground ? 0.1 : -0.6;
       r.updateMatrixWorld(); a.coil.lookAt(tmp2.copy(a.at).applyMatrix4(r.matrixWorld));
     }
     let fy = 0; for (const c of caps) if (y - HALF > c.y - 0.2 && c.y > fy && (x - c.x) ** 2 + (z - c.z) ** 2 < c.r ** 2) fy = c.y;
@@ -189,7 +195,7 @@ function connect(room) {
   clearTimeout(retryTimer);
   $('status').textContent = 'Connecting... a sleeping server can take about a minute to wake up.';
   const sock = ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
-  sock.onopen = () => sock.send(JSON.stringify({ t: 'join', name: look1.name, color: look1.color, room, box: wantBox }));
+  sock.onopen = () => sock.send(JSON.stringify({ t: 'join', name: look1.name, color: look1.color, room, box: wantBox, gift: store.get('gift') || '', plush: store.get('plush') === '0' ? 0 : 1 }));
   sock.onmessage = e => { if (ws === sock) onMsg(JSON.parse(e.data)); };
   sock.onclose = e => {
     if (ws !== sock) return; ws = null;
@@ -217,17 +223,19 @@ function onMsg(m) {
     session = 'refused'; $('status').textContent = m.why; ws.close(); session = null; ws = null; return;
   }
   if (m.t === 'hi') {
-    session = { room: m.room, isPrivate: m.isPrivate }; retry = 0; me.id = m.id; if (m.why) { feed(m.why); setName(m.name); } me.body = newBody(...m.pos); me.body.gravMul = m.grav; me.frozen = false; mod.rejoin(); me.yaw = Math.atan2(-m.pos[0], -m.pos[2]);
+    session = { room: m.room, isPrivate: m.isPrivate }; retry = 0; me.id = m.id; if (m.gift) { store.set('gift', m.room); plushButton(); } if (m.why) { feed(m.why); setName(m.name); } me.body = newBody(...m.pos); me.body.gravMul = m.grav; me.frozen = false; mod.rejoin(); me.yaw = Math.atan2(-m.pos[0], -m.pos[2]);
     for (const o of others.values()) o.critter.remove(); others.clear();
     me.critter?.remove(); me.critter = new Critter(look1.name, look1.color, true); roster = new Map();
     $('btnCode').textContent = 'Room ' + m.room; playing = true; $('menu').hidden = true; $('hud').hidden = false; $('status').textContent = '';
     wantBox = m.box; sand.enter(m.box); showTouch(); resize(); announce(m.mode);
   } else if (['ents', 'shot', 'boom', 'pop', 'push', 'ko', 'full'].includes(m.t)) sand.message(m, performance.now());
   else if (m.t === 'roster') {
-    roster = new Map(m.ps.map(([id, name, color, bot]) => [id, { name, color, bot }])); mod.refresh();
+    roster = new Map(m.ps.map(([id, name, color, bot, plush]) => [id, { name, color, bot, plush }])); mod.refresh();
     for (const [id, o] of others) if (!roster.has(id)) { o.critter.remove(); others.delete(id); }
+    me.critter.hold(!!roster.get(me.id)?.plush);
     for (const [id, r] of roster) others.get(id)?.critter.rename(r.name + (r.bot ? ' (bot)' : ''));
     for (const [id, r] of roster) if (id !== me.id && !others.has(id)) others.set(id, { critter: new Critter(r.name + (r.bot ? ' (bot)' : ''), r.color, false), snaps: [] });
+    for (const [id, r] of roster) others.get(id)?.critter.hold(!!r.plush);
   } else if (m.t === 'snap') {
     snap = m; const now = performance.now();
     for (const p of m.ps) {
@@ -358,10 +366,13 @@ COLORS.forEach((c, i) => {
 function start(room) { wake(); $('name').blur(); if (!look1.name) $('dice').click(); store.set('name', look1.name); session = null; retry = 0; if (ws) { const s = ws; ws = null; s.close(); } connect(room); }
 $('play').onclick = () => start('');
 $('make').onclick = () => start('NEW');
-$('joinForm').onsubmit = e => { e.preventDefault(); const c = $('code').value.trim().toUpperCase(); if (c.length === 4) { $('code').blur(); start(c); } else $('status').textContent = 'Room codes are 4 letters.'; };
+$('joinForm').onsubmit = e => { e.preventDefault(); const c = $('code').value.trim().toUpperCase(); if (/^([A-Z]{4}|\d{6})$/.test(c)) { $('code').blur(); start(c); } else $('status').textContent = 'Room codes are 4 letters.'; };
 for (const b of $('modes').children) b.onclick = () => { wantBox = b.dataset.box === '1'; for (const x of $('modes').children) x.setAttribute('aria-pressed', x === b); };
+function plushButton() { const b = $('plush'); b.hidden = !store.get('gift'); b.textContent = store.get('plush') === '0' ? 'Plushie: off' : 'Plushie: on'; }
+$('plush').onclick = () => { store.set('plush', store.get('plush') === '0' ? '1' : '0'); plushButton(); };
+plushButton();
 const invited = new URLSearchParams(location.search).get('room');
-if (invited && /^[a-z]{4}$/i.test(invited)) { $('code').value = invited.toUpperCase(); $('play').textContent = 'Join room ' + invited.toUpperCase(); $('play').onclick = () => start(invited); }
+if (invited && /^([a-z]{4}|\d{6})$/i.test(invited)) { $('code').value = invited.toUpperCase(); $('play').textContent = 'Join room ' + invited.toUpperCase(); $('play').onclick = () => start(invited); }
 
 // ------------------------------------------------------------------ main loop
 function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 84 : 72; camera.updateProjectionMatrix(); }

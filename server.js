@@ -24,6 +24,8 @@ const TICK = 20;               // updates per second
 const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const ADMIN_ON = ADMIN_KEY.length >= 8;
 const hash = s => createHash('sha256').update(String(s)).digest();
+const GIFT = '51fcefecb82f715edb0c052b4d39d96d1c057e88d5c847940170a17f3d256b41';
+const giftOk = c => typeof c === 'string' && c.length < 20 && hash(c).toString('hex') === GIFT;
 const keyOk = k => ADMIN_ON && timingSafeEqual(hash(k), hash(ADMIN_KEY));
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
@@ -80,7 +82,7 @@ class Room {
     this.ensureIt();
   }
   sendRoster() {
-    this.send({ t: 'roster', ps: [...this.players.values()].map(p => [p.id, p.name, p.color, p.bot ? 1 : 0]) });
+    this.send({ t: 'roster', ps: [...this.players.values()].map(p => [p.id, p.name, p.color, p.bot ? 1 : 0, p.plush ? 1 : 0]) });
   }
   // Somebody present must always be It
   ensureIt() {
@@ -234,8 +236,8 @@ function findRoom(want, box) {
   const code = String(want || '').toUpperCase();
   if (code === 'NEW') return rooms.size < MAX_ROOMS ? openRoom(newCode(), true, box) : 'The server is full. Try again soon.';
   if (code) {
-    const r = rooms.get(code);
-    if (!r) return `Room ${code.replace(/[^A-Z]/g, '').slice(0, 4)} was not found. Check the code, or make a new room.`;
+    const r = rooms.get(code) || (giftOk(code) && rooms.size < MAX_ROOMS ? openRoom(code, true, box) : null);
+    if (!r) return `Room ${code.replace(/[^A-Z0-9]/g, '').slice(0, 6)} was not found. Check the code, or make a new room.`;
     return r.humans().length < ROOM_MAX ? r : 'That room is full.';
   }
   for (const r of rooms.values()) if (!r.isPrivate && !!r.box === box && r.humans().length < ROOM_MAX) return r;
@@ -261,7 +263,8 @@ wss.on('connection', ws => {
       room = r;
       const checked = checkName(m.name), name = uniqueName(checked.name, r.names());
       me = makePlayer(ws, name, Math.abs(Math.trunc(Number(m.color) || 0)) % 8, false);
-      ws.send(JSON.stringify({ t: 'hi', id: me.id, name, why: checked.why, room: r.code, isPrivate: r.isPrivate, pos: [me.b.x, me.b.y, me.b.z], box: !!r.box, mode: r.mode, grav: r.grav }));
+      const gift = giftOk(r.code); me.plush = m.plush !== 0 && (gift || giftOk(m.gift));
+      ws.send(JSON.stringify({ t: 'hi', gift, id: me.id, name, why: checked.why, room: r.code, isPrivate: r.isPrivate, pos: [me.b.x, me.b.y, me.b.z], box: !!r.box, mode: r.mode, grav: r.grav }));
       r.add(me);
     } else if (m.t === 'admin' && me) {
       if (wrong >= 5) return;
