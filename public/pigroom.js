@@ -1,55 +1,24 @@
 // The secret guinea pig hall, its impossible door, the eye scanner, the shop and the piggy mod menu.
 import * as THREE from 'three';
-import { DOOR, HALL, SHIFT, inHall, roomBoxes, HALF } from './world.js';
-import { joinParts } from './gecko.js';
+import { DOOR, HALL, SHIFT, inHall } from './world.js';
+import { model, painted } from './models.js';
 
 const $ = id => document.getElementById(id), lam = (color, o) => new THREE.MeshLambertMaterial({ color, ...o });
-const ball = (r, a = 16, b = 12) => new THREE.SphereGeometry(r, a, b), box = (x, y, z) => new THREE.BoxGeometry(x, y, z), tube = (a, b, h, s = 14) => new THREE.CylinderGeometry(a, b, h, s);
 const put = (g, geo, mat, p = [0, 0, 0], s = [1, 1, 1], r = [0, 0, 0]) => { const m = new THREE.Mesh(geo, mat); m.position.set(...p); m.scale.set(...s); m.rotation.set(...r); g.add(m); return m; };
 function paint(w, h, fn, rx = 1, ry = 1) { const c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); return t; }
 const R = Math.random;
-const M = { dark: lam('#22162e'), pink: lam('#ffb3b8'), white: lam('#fff8ec'), wood: lam('#a8683c'), plank: lam('#d99a5b'), carrot: lam('#ff8a2b'), leaf: lam('#5dbb55'), hay: lam('#e8c463', { map: paint(128, 128, (g, w, h) => { g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); for (let i = 0; i < 500; i++) { g.strokeStyle = R() < 0.5 ? '#cfae74' : '#fffbe0'; const x = R() * w, y = R() * h; g.beginPath(); g.moveTo(x, y); g.lineTo(x + R() * 26 - 13, y + R() * 6 - 3); g.stroke(); } }) }), mint: lam('#7cf2c4', { emissive: '#1c6b50' }), metal: lam('#b9c6d8'), gold: lam('#ffd15c', { emissive: '#7a4a00' }) };
 
-// ---- Guinea pigs, drawn from scratch: loaf bodies, petal ears, patchy fur
-const COATS = [['#fff4e2', '#c9722e', '#3a2620'], ['#f0c48a', '#fff4e2', '#a65a2a'], ['#5a3d33', '#fff4e2', '#e09a4e'], ['#d8d3dc', '#6b6470', '#fff4e2'], ['#9a83b8', '#6d568f', '#e8dcf5']], furs = [];
-const fur = v => furs[v] ??= lam('#fff', { map: paint(256, 128, (g, w, h) => {
-  const c = COATS[v]; g.fillStyle = c[0]; g.fillRect(0, 0, w, h);
-  [[c[1], 60, 40, 46], [c[2], 170, 70, 40], [c[1], 235, 20, 30]].forEach(([k, x, y, r]) => { g.fillStyle = k; for (const o of [-w, 0, w]) { g.beginPath(); g.ellipse(x + o, y, r, r * 0.9, 0.4, 0, 7); g.fill(); } });
-  for (let i = 0; i < 700; i++) { g.strokeStyle = R() < 0.5 ? '#ffffff40' : '#00000022'; const x = R() * w, y = R() * h; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 4, y + 5); g.stroke(); } }) });
-export function makePig(v = 0) {
-  const g = new THREE.Group(), f = fur(v), ear = lam(COATS[v][2]);
-  put(g, ball(0.5, 20, 14), f, [0, 0.42, -0.1], [0.8, 0.76, 1.15]); put(g, ball(0.34), f, [0, 0.5, 0.42], [0.95, 0.88, 1.05]); put(g, ball(0.16), M.white, [0, 0.41, 0.7], [1.1, 0.75, 0.8]);
-  for (const s of [-1, 1]) {
-    put(g, ball(0.15), ear, [s * 0.27, 0.72, 0.32], [1, 0.75, 0.35], [0.3, 0, -s * 0.6]); put(g, ball(0.055, 10, 8), M.dark, [s * 0.24, 0.57, 0.64]); put(g, ball(0.017, 6, 6), M.white, [s * 0.25, 0.59, 0.69]);
-    for (const z of [0.25, -0.4]) put(g, ball(0.09, 10, 8), M.pink, [s * 0.22, 0.05, z], [1, 0.6, 1.5]);
-  }
-  put(g, ball(0.05, 8, 6), M.pink, [0, 0.47, 0.82], [1.2, 0.8, 0.6]); put(g, box(0.055, 0.06, 0.02), M.white, [0, 0.35, 0.815]);
-  joinParts(g, 'pig' + v); return g;
-}
-export function carrot() { const g = new THREE.Group(); put(g, new THREE.ConeGeometry(0.13, 0.55, 10), M.carrot, [0, 0, 0], [1, 1, 1], [Math.PI, 0, 0]); for (let i = 0; i < 3; i++) put(g, ball(0.07, 6, 6), M.leaf, [Math.sin(i * 2.1) * 0.05, 0.38, Math.cos(i * 2.1) * 0.05], [0.5, 2, 0.5]); joinParts(g, 'carrot'); return g; }
-
-// Time-out chair with carrot-vine ropes
-export function makeChair() {
-  const g = new THREE.Group(); put(g, box(0.9, 0.1, 0.85), M.plank, [0, -0.42, -0.02]); put(g, box(0.9, 0.9, 0.1), M.plank, [0, 0.05, -0.5]); put(g, box(1, 0.16, 0.14), M.wood, [0, 0.55, -0.5]);
-  for (const x of [-0.38, 0.38]) for (const z of [-0.4, 0.34]) put(g, box(0.1, 0.24, 0.1), M.wood, [x, -0.54, z]);
-  for (const [y, r] of [[-0.22, 0.47], [-0.06, 0.49], [0.1, 0.46]]) put(g, new THREE.TorusGeometry(r, 0.035, 8, 28), M.leaf, [0, y, 0], [1.12, 1, 1], [Math.PI / 2 + 0.06, 0, y]);
-  put(g, new THREE.TorusGeometry(0.1, 0.03, 6, 14), M.leaf, [-0.1, -0.03, 0.52], [1.3, 0.8, 1]); put(g, new THREE.TorusGeometry(0.1, 0.03, 6, 14), M.leaf, [0.12, -0.03, 0.52], [1.3, 0.8, 1]);
-  joinParts(g, 'chair'); return g;
-}
-function officer(i) { const g = makePig(i % 4), cap = new THREE.Group(); M.navy ??= lam('#3a5bd0'); put(cap, tube(0.23, 0.19, 0.14), M.navy, [0, 0.86, 0.38]); put(cap, box(0.32, 0.03, 0.18), M.dark, [0, 0.8, 0.58]); put(cap, ball(0.05, 8, 6), M.gold, [0, 0.87, 0.6]); joinParts(cap, 'cap'); g.add(cap); return g; }
+// Guinea pigs. Crowds use the light version so phones stay fast.
+export function makePig(v = 0, light = false) { const g = new THREE.Group(); g.add(model((light ? 'piglet' : 'pig') + v)); return g; }
+export const carrot = () => { const g = new THREE.Group(); g.add(model('carrot')); return g; };
+export const makeChair = () => model('chair');
+function officer(i) { const g = makePig(i % 4, true); g.add(model('cap')); return g; }
 
 // Things a gecko can wear. bit 1 = armor, bit 2 = piggy buddy
 export function dress(critter, gear) {
   if (critter.gearOn === gear) return; critter.gearOn = gear; if (critter.wear) critter.head.remove(critter.wear); if (!gear) { critter.wear = null; return; }
-  const w = critter.wear = new THREE.Group();
-  if (gear & 1) {
-    M.quilt ??= lam('#c98a4b', { map: paint(128, 128, (g, a, b) => { g.fillStyle = '#fff'; g.fillRect(0, 0, a, b); g.strokeStyle = '#8b5a2f'; g.lineWidth = 4; for (let i = -128; i < 256; i += 32) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 128, 128); g.moveTo(i + 128, 0); g.lineTo(i, 128); g.stroke(); } }, 3, 2) });
-    const a = new THREE.Group(); put(a, ball(0.45, 20, 14), M.quilt, [0, -0.1, 0], [0.95, 0.82, 0.98]); put(a, new THREE.TorusGeometry(0.4, 0.045, 8, 24), M.gold, [0, -0.24, 0], [1, 1, 1], [Math.PI / 2, 0, 0]);
-    put(a, new THREE.SphereGeometry(0.25, 16, 8, 0, 6.3, 0, 1.6), M.quilt, [0, 0.57, 0], [0.85, 0.85, 1.2]); put(a, ball(0.09), M.pink, [0, -0.08, 0.43], [1, 0.8, 0.5]);
-    for (const s of [-1, 1]) { put(a, ball(0.17), M.quilt, [s * 0.38, 0.06, 0], [1, 0.7, 1]); put(a, ball(0.11), M.pink, [s * 0.15, 0.8, -0.05], [1, 0.8, 0.35], [0, 0, -s * 0.5]); }
-    joinParts(a, 'armor'); w.add(a);
-  }
-  if (gear & 2) { const p = makePig(0); p.scale.setScalar(0.42); p.position.set(0, gear & 1 ? 0.77 : 0.63, -0.02); w.add(p); }
+  const w = critter.wear = new THREE.Group(); if (gear & 1) w.add(model('armor'));
+  if (gear & 2) { const p = makePig(0, true); p.scale.setScalar(0.42); p.position.set(0, gear & 1 ? 0.77 : 0.63, -0.02); w.add(p); }
   critter.head.add(w);
 }
 
@@ -76,27 +45,19 @@ export function createPigRoom({ scene, camera, renderer, me, send, feed, big, be
   plane(W, L, lam('#fff', { map: floorTex, emissive: '#2a1a08' }), [cx, 0, -L / 2], [-Math.PI / 2, 0, 0]); plane(W, L, lam('#8a4f35', { emissive: '#3a1d10' }), [cx, H, -L / 2], [Math.PI / 2, 0, 0]);
   plane(L, H, wall, [cx - W / 2, H / 2, -L / 2], [0, Math.PI / 2, 0]); plane(L, H, wall, [cx + W / 2, H / 2, -L / 2], [0, -Math.PI / 2, 0]); plane(W, H, wall, [cx, H / 2, -L], [0, 0, 0]);
   const side = W / 2 - DOOR.half; for (const s of [-1, 1]) plane(side, H, wall, [cx + s * (DOOR.half + side / 2), H / 2, 0], [0, Math.PI, 0]); plane(DOOR.half * 2, H - DOOR.high, wall, [cx, (H + DOOR.high) / 2, 0], [0, Math.PI, 0]);
-  for (const b of roomBoxes) put(hall, box(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0), b.kind === 'hay' ? M.hay : b.kind === 'shop' ? M.plank : M.metal, [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2]);
-  for (let i = 0; i < 5; i++) { put(hall, box(W, 0.35, 0.35), M.wood, [cx, H - 0.2, -3 - i * 5]); put(hall, ball(0.35), M.gold, [cx + (i % 2 ? 4 : -4), H - 1.3, -3 - i * 5]); }
-  // shop stall, giant water bottle, screen
-  const sz = HALL.shop[1]; for (let i = 0; i < 9; i++) put(hall, box(0.9, 0.08, 1.8), i % 2 ? M.white : M.carrot, [cx - 3.6 + i * 0.9, 4.1, sz + 0.2], [1, 1, 1], [0.35, 0, 0]);
-  for (const s of [-1, 1]) put(hall, tube(0.09, 0.09, 4), M.wood, [cx + s * 4, 2, sz + 0.6]);
-  const keeper = makePig(1); keeper.scale.setScalar(2); keeper.position.set(cx, 0.75, sz - 1.1); hall.add(keeper); put(keeper, tube(0.2, 0.22, 0.22), M.dark, [0, 0.9, 0.35]); put(keeper, tube(0.32, 0.32, 0.03), M.dark, [0, 0.8, 0.35]); put(keeper, tube(0.225, 0.225, 0.05), M.carrot, [0, 0.84, 0.35]);
-  const glass = new THREE.MeshLambertMaterial({ color: '#8fd6ff', transparent: true, opacity: 0.55 }); put(hall, tube(1, 1, 3.6, 20), glass, [cx + W / 2 - 1.1, 5, -9]); put(hall, tube(0.4, 1, 0.8, 20), M.mint, [cx + W / 2 - 1.1, 2.8, -9]); put(hall, tube(0.12, 0.12, 1.4), M.metal, [cx + W / 2 - 1.3, 1.9, -9], [1, 1, 1], [0, 0, 0.2]);
+  const room = model('hall'); room.position.x = cx; hall.add(room); const sz = HALL.shop[1];
+  const keeper = makePig(1); keeper.scale.setScalar(2); keeper.position.set(cx, 0.75, sz - 1.1); hall.add(keeper); const hat = model('tophat'); hat.position.set(0, 0.78, 0.36); keeper.add(hat);
   const words = (text, w, h, bg, fg) => new THREE.MeshBasicMaterial({ fog: false, map: paint(512, 512 * h / w | 0, (g, a, b) => { g.fillStyle = bg; g.fillRect(0, 0, a, b); g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle'; let s = 90; do g.font = `700 ${s -= 4}px "Trebuchet MS",sans-serif`; while (g.measureText(text).width > a * 0.9 || s > b * 0.7); g.fillText(text, a / 2, b / 2); }) });
   put(hall, new THREE.PlaneGeometry(6, 1.1), words('PIGGY SHOP', 6, 1.1, '#5a2f1c', '#ffd15c'), [cx, 5.3, sz + 0.9]);
-  const [tx, tz] = HALL.computer; put(hall, new THREE.PlaneGeometry(1.7, 1), words('PIGGY MENU', 1.7, 1, '#10362b', '#7cf2c4'), [tx + 0.62, 1.95, tz], [1, 1, 1], [0, Math.PI / 2, 0]); put(hall, box(0.15, 1.25, 1.95), M.dark, [tx + 0.53, 1.95, tz]);
-  for (let i = 0; i < 8; i++) { const c = carrot(); c.position.set(cx + 5 + (i % 4) * 1.3, 0.3, -17 - (i >> 2) * 1.6); hall.add(c); carrots.push({ c, back: 0 }); }
-  put(hall, box(5.8, 0.12, 3.6), lam('#6b4128'), [cx + 6.95, 0.03, -17.8]);
-  for (let i = 0; i < 6; i++) { const g = makePig(i % 4); g.position.set(cx - 5 + R() * 10, 0, -5 - R() * 14); hall.add(g); pigs.push({ g, x: g.position.x, z: g.position.z, t: R() * 3, pet: 0, hop: 0 }); }
+  const [tx, tz] = HALL.computer; put(hall, new THREE.PlaneGeometry(1.7, 1), words('PIGGY MENU', 1.7, 1, '#10362b', '#7cf2c4'), [tx + 0.62, 1.95, tz], [1, 1, 1], [0, Math.PI / 2, 0]);
+  for (let i = 0; i < 8; i++) { const c = carrot(); c.position.set(cx + 5 + (i % 4) * 1.3, 0.24, -17 - (i >> 2) * 1.6); hall.add(c); carrots.push({ c, back: 0 }); }
+  for (let i = 0; i < 6; i++) { const g = makePig(i % 4, true); g.position.set(cx - 5 + R() * 10, 0, -5 - R() * 14); hall.add(g); pigs.push({ g, x: g.position.x, z: g.position.z, t: R() * 3, pet: 0, hop: 0 }); }
 
   // ---- the arch in the garden, its door, and the eye
   const arch = new THREE.Group(); arch.position.set(DOOR.x, 0, DOOR.z); scene.add(arch);
-  for (const s of [-1, 1]) put(arch, box(0.35, DOOR.high + 0.3, 0.5), M.wood, [s * (DOOR.half + 0.175), (DOOR.high + 0.3) / 2, -0.1]); put(arch, box(DOOR.half * 2 + 0.9, 0.35, 0.6), M.wood, [0, DOOR.high + 0.32, -0.1]);
-  put(arch, box(DOOR.half * 2, DOOR.high, 0.12), M.plank, [0, DOOR.high / 2, -0.28]); for (const s of [-1, 1]) put(arch, ball(0.3), M.wood, [s * 1.05, DOOR.high + 0.62, -0.1], [1, 0.85, 0.4]);
-  const leafDoor = new THREE.Group(); arch.add(leafDoor); leafDoor.position.set(-DOOR.half, 0, 0.03); put(leafDoor, box(DOOR.half * 2, DOOR.high, 0.07), M.plank, [DOOR.half, DOOR.high / 2, 0]); for (const y of [0.6, 2.2]) put(leafDoor, box(DOOR.half * 2, 0.2, 0.1), M.wood, [DOOR.half, y, 0.01]); put(leafDoor, ball(0.1), M.gold, [DOOR.half * 1.75, 1.4, 0.1]);
-  const eye = new THREE.Group(); eye.position.set(DOOR.half + 0.75, 1.5, 0.15); arch.add(eye); put(arch, tube(0.09, 0.14, 1.3), M.metal, [DOOR.half + 0.75, 0.6, 0.05]); put(eye, ball(0.32), M.white); put(eye, new THREE.TorusGeometry(0.33, 0.06, 8, 24), M.metal);
-  const iris = lam('#7cf2c4', { emissive: '#2aa87b' }); put(eye, ball(0.17), iris, [0, 0, 0.22], [1, 1, 0.5]); put(eye, ball(0.08), M.dark, [0, 0, 0.3], [0.6, 1.2, 0.5]);
+  const leafDoor = new THREE.Group(); leafDoor.position.set(-DOOR.half, 0, 0.03); leafDoor.add(model('door')); arch.add(model('arch'), leafDoor);
+  const eye = new THREE.Group(), post = model('eyepost'), iris = painted('#7cf2c4'); post.position.set(DOOR.half + 0.75, 0, 0.05); eye.position.set(DOOR.half + 0.75, 1.55, 0.15); arch.add(post, eye);
+  const ring = model('iris', iris), dot = model('pupil'); ring.position.z = 0.25; dot.position.z = 0.32; eye.add(model('eyeball'), ring, dot);
   const beam = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).translate(0, 0, 0.5), new THREE.MeshBasicMaterial({ color: '#ff4a5a', transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })); beam.geometry.dispose(); beam.geometry = new THREE.PlaneGeometry(1, 1).rotateX(Math.PI / 2).translate(0, 0, 0.5); beam.visible = false; scene.add(beam);
 
   // ---- impossible doorway: draw the far side to a picture, then show it exactly where the opening is
@@ -172,7 +133,7 @@ export function createPigRoom({ scene, camera, renderer, me, send, feed, big, be
     else if (m.t === 'blocked') { feed(m.me ? 'Your Hay Armor blocked a tag!' : 'Their Hay Armor blocked you!'); beep(500, 200, 0.2, 'square', 0.08); }
     else if (m.t === 'pigfx') {
       wheek(); if (m.do === 'wheek') [0.4, 0.8, 1.2].forEach(wheek); if (m.do === 'buddies') buddyUntil = now + 20000;
-      if (m.do === 'stampede') for (let i = 0; i < 16; i++) { const g = makePig(i % 4); g.scale.setScalar(1 + R() * 0.8); g.position.set(-44 - R() * 14, 0, -14 + R() * 28); g.rotation.y = Math.PI / 2; scene.add(g); running.push({ g, v: 11 + R() * 5 }); }
+      if (m.do === 'stampede') for (let i = 0; i < 16; i++) { const g = makePig(i % 4, true); g.scale.setScalar(1 + R() * 0.8); g.position.set(-44 - R() * 14, 0, -14 + R() * 28); g.rotation.y = Math.PI / 2; scene.add(g); running.push({ g, v: 11 + R() * 5 }); }
       if (m.do === 'rain') for (let i = 0; i < 50; i++) { const g = carrot(); g.position.set(me.body.x + R() * 30 - 15, 12 + R() * 22, me.body.z + R() * 30 - 15); scene.add(g); rain.push({ g, v: 0, life: 7 }); }
     }
   };

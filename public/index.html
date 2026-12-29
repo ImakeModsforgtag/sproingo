@@ -41,23 +41,23 @@
   </div>
 </div>
 
-<main id="menu">
+<main id="menu" inert>
   <h1>SPROINGO</h1>
   <p class="sub">Springy tag in a mushroom garden. Don't get caught glowing.</p>
   <div class="who">
     <label for="name">Name</label>
-    <input id="name" maxlength="14" placeholder="Your name" autocomplete="off" spellcheck="false" enterkeyhint="done">
+    <input id="name" disabled maxlength="14" placeholder="Your name" autocomplete="off" spellcheck="false" enterkeyhint="done">
     <button id="dice" title="Pick a random name">Random</button>
   </div>
   <div id="colors" role="group" aria-label="Color"></div>
   <div id="modes" role="group" aria-label="Game mode"><button data-box="0" aria-pressed="true">Tag</button><button data-box="1" aria-pressed="false">Sandbox</button></div>
   <button id="plush" hidden></button>
-  <button id="play" class="go">Play now</button>
+  <button id="play" class="go" disabled>Play now</button>
   <div class="row">
-    <button id="make">Make a private room</button>
-    <form id="joinForm"><input id="code" maxlength="6" placeholder="CODE" aria-label="Room code" autocomplete="off" autocapitalize="characters" spellcheck="false"><button>Join</button></form>
+    <button id="make" disabled>Make a private room</button>
+    <form id="joinForm"><input id="code" disabled maxlength="6" placeholder="CODE" aria-label="Room code" autocomplete="off" autocapitalize="characters" spellcheck="false"><button>Join</button></form>
   </div>
-  <p id="status" role="status"></p>
+  <p id="status" role="status">Loading the garden...</p>
 </main>
 <script type="module" src="game.js"></script>
 </body>

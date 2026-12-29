@@ -2,55 +2,22 @@
 import * as THREE from 'three';
 import { solidAt, HALF } from './world.js';
 import { WEAPONS, KINDS, BERRY } from './arsenal.js';
-import { joinParts } from './gecko.js';
+import { model } from './models.js';
 
-const $ = id => document.getElementById(id), lam = (color, o) => new THREE.MeshLambertMaterial({ color, ...o });
+const $ = id => document.getElementById(id);
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const ball = (r, a = 14, b = 10) => new THREE.SphereGeometry(r, a, b);
 const part = (g, geo, mat, p = [0, 0, 0], s = [1, 1, 1], r = [0, 0, 0]) => { const m = new THREE.Mesh(geo, mat); m.position.set(...p); m.scale.set(...s); m.rotation.set(...r); g.add(m); return m; };
 
-const M = { leaf: lam('#5fbf5a', { side: THREE.DoubleSide }), white: lam('#fff'), dark: lam('#241436'), foot: lam('#c98a63'), pod: lam('#8fd14f'), metal: lam('#ffe3a3'), coral: lam('#ff5f7a', { emissive: '#7a1026' }), sky: lam('#7cc7ff'), cream: lam('#fff0cf'), wood: lam('#9a6240'),
-  bubble: new THREE.MeshBasicMaterial({ color: '#bfe6ff', transparent: true, opacity: 0.3, depthWrite: false }) };
-function veg(low, high, rings) {
-  const c = document.createElement('canvas'); c.width = 8; c.height = 128; const g = c.getContext('2d'), l = g.createLinearGradient(0, 128, 0, 0); l.addColorStop(0.25, low); l.addColorStop(0.65, high); g.fillStyle = l; g.fillRect(0, 0, 8, 128);
-  if (rings) { g.fillStyle = rings; for (let y = 14; y < 120; y += 22) g.fillRect(0, y, 8, 4); }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return lam('#fff', { map: t });
-}
-const SKIN = [veg('#fff3e0', '#c95aa8'), veg('#a83a2c', '#d9622f', '#8a2d22'), veg('#ffe25a', '#f29a2e', '#fff0a8'), veg('#4d1746', '#8d2560', '#c2427f')];
-const bulb = new THREE.LatheGeometry([[0, -0.5], [0.12, -0.42], [0.36, -0.24], [0.47, 0], [0.42, 0.24], [0.24, 0.4], [0, 0.44]].map(p => new THREE.Vector2(...p)), 18);
-const gourd = new THREE.LatheGeometry([[0, -0.46], [0.34, -0.38], [0.48, -0.14], [0.38, 0.1], [0.24, 0.2], [0.27, 0.36], [0.15, 0.48], [0, 0.5]].map(p => new THREE.Vector2(...p)), 18);
-const leaf = new THREE.SphereGeometry(0.2, 8, 6), foot = ball(0.14, 10, 8), berry = ball(0.3, 14, 10);
+const M = { bubble: new THREE.MeshBasicMaterial({ color: '#bfe6ff', transparent: true, opacity: 0.3, depthWrite: false }) };
 
 function makeEnt(kind) {
-  const root = new THREE.Group(), body = new THREE.Group(); root.add(body); const feet = [];
-  if (kind === BERRY) {
-    [[-0.24, -0.3, 0], [0.24, -0.3, 0.05], [0, -0.3, -0.32], [0, 0.08, -0.06]].forEach(p => part(body, berry, M.coral, p));
-    for (let i = 0; i < 3; i++) part(body, leaf, M.leaf, [Math.sin(i * 2.1) * 0.16, 0.38, Math.cos(i * 2.1) * 0.16], [0.7, 0.2, 1.3], [0.4, i * 2.1, 0]);
-  } else {
-    part(body, kind === 2 ? gourd : bulb, SKIN[kind]);
-    const ey = kind === 2 ? 0.3 : 0.1, ez = kind === 2 ? 0.22 : 0.4;
-    for (const s of [-1, 1]) {
-      part(body, ball(0.1), M.white, [s * 0.15, ey, ez]); part(body, ball(0.05, 8, 6), M.dark, [s * 0.14, ey, ez + 0.08]);
-      if (kind === 1 || kind === 3) part(body, new THREE.BoxGeometry(0.22, 0.06, 0.06), M.dark, [s * 0.15, ey + 0.13, ez + 0.05], undefined, [0, 0, s * 0.45]);
-      feet.push(part(root, foot, M.foot, [s * 0.2, -0.52, 0], [1, 0.6, 1.4]));
-    }
-    part(body, ball(0.07, 8, 6), M.dark, [0, ey - 0.17, ez + 0.03], [kind ? 1.5 : 0.8, 0.6, 0.5]);
-    for (let i = 0; i < 5; i++) { const a = i * 1.26; part(body, leaf, M.leaf, [Math.sin(a) * 0.13, 0.62, Math.cos(a) * 0.13], [0.45, 1.5, 0.2], [Math.cos(a) * 0.45, a, -Math.sin(a) * 0.3]); }
-  }
-  joinParts(body, 'ent' + kind);
+  const root = new THREE.Group(), body = new THREE.Group(), feet = []; root.add(body); body.add(model('ent' + kind));
+  if (kind !== BERRY) for (const s of [-1, 1]) { const f = model('foot'); f.position.set(s * 0.2, -0.52, 0); root.add(f); feet.push(f); }
   const bub = part(root, ball(0.95), M.bubble); bub.visible = false; root.scale.setScalar(KINDS[kind].size);
   return { root, body, feet, bub, kind, snaps: [], hp: 1, punch: 0, phase: Math.random() * 6 };
 }
-function makeGun(w) {
-  const g = new THREE.Group(), tube = (r0, r1, l, mat, z, y = 0.1) => part(g, new THREE.CylinderGeometry(r1, r0, l, 14, 1, w === 2), mat, [0, y, z], undefined, [Math.PI / 2, 0, 0]);
-  part(g, new THREE.BoxGeometry(0.09, 0.2, 0.12), M.wood, [0, 0, 0.03], undefined, [0.3, 0, 0]);
-  if (w === 0) { part(g, ball(0.14), M.pod, [0, 0.13, 0.25], [0.8, 0.9, 2.3]); for (let i = 0; i < 3; i++) part(g, ball(0.075, 8, 6), M.metal, [0, 0.23, 0.08 + i * 0.16]); tube(0.05, 0.06, 0.25, M.metal, 0.62, 0.13); }
-  if (w === 1) { tube(0.14, 0.17, 0.6, M.coral, 0.3, 0.14); tube(0.19, 0.24, 0.16, M.metal, 0.64, 0.14); part(g, leaf, M.leaf, [0, 0.33, 0.12], [0.6, 0.3, 1.2]); }
-  if (w === 2) { M.horn ??= lam('#fff0cf', { side: THREE.DoubleSide }); tube(0.08, 0.12, 0.35, M.horn, 0.2, 0.14); tube(0.12, 0.33, 0.35, M.horn, 0.54, 0.14); part(g, ball(0.16), M.sky, [0, 0.14, 0], [1, 1, 1.1]); }
-  if (w === 3) { tube(0.05, 0.05, 0.4, M.sky, 0.25, 0.13); part(g, ball(0.13), M.bubble, [0, 0.28, 0.12]); part(g, new THREE.TorusGeometry(0.15, 0.03, 8, 20), M.metal, [0, 0.13, 0.56]); }
-  if (w === 4) { tube(0.15, 0.17, 0.55, M.wood, 0.3, 0.16); tube(0.2, 0.22, 0.12, M.metal, 0.6, 0.16); part(g, ball(0.2), M.cream, [0, 0.33, 0.12], [0.8, 0.75, 1.2]); for (const s of [-1, 1]) { part(g, ball(0.07), M.wood, [s * 0.12, 0.45, 0.2], [1, 0.8, 0.4]); part(g, ball(0.03, 6, 6), M.dark, [s * 0.1, 0.37, 0.33]); } }
-  joinParts(g, 'gun' + w); return g;
-}
+const makeGun = w => model('gun' + w), SHOTS = ['seed', 'berry', '', '', 'hayball'];
 
 export function createSandbox({ scene, camera, me, send, feed, big, beep, noise }) {
   const S = { on: false, weapon: 0, hold: false, ents: new Map(), shake: 0 };
@@ -82,7 +49,7 @@ export function createSandbox({ scene, camera, me, send, feed, big, beep, noise 
   function draw(w, p, d) {
     const W = WEAPONS[w];
     if (W.cone) { for (let i = 1; i < 4; i++) flash(p.clone().addScaledVector(d, i * 2), 0.5 + i * 0.5, '#e6f7ff', 0.2 + i * 0.07); burst(p.clone().addScaledVector(d, 1.5), 10, ['#fff', '#d5f1ff'], 9, 0.7); beep(160, 60, 0.25, 'triangle', 0.2); return; }
-    const m = new THREE.Mesh(w === 3 ? ball(0.3) : berry, w === 3 ? M.bubble : w === 1 ? M.coral : w === 4 ? M.cream : M.metal); m.scale.setScalar(w === 0 ? 0.32 : w === 1 || w === 4 ? 0.75 : 1); m.position.copy(p).addScaledVector(d, 0.6); scene.add(m); shots.push({ m, v: d.clone().multiplyScalar(W.speed), drop: W.drop, life: 2.5, w });
+    const m = w === 3 ? new THREE.Mesh(ball(0.3), M.bubble) : model(SHOTS[w]); m.lookAt(d); m.position.copy(p).addScaledVector(d, 0.6); scene.add(m); shots.push({ m, v: d.clone().multiplyScalar(W.speed), drop: W.drop, life: 2.5, w });
     if (w === 0) beep(700, 300, 0.06, 'square', 0.04); if (w === 1) beep(220, 90, 0.18, 'triangle', 0.18); if (w === 3) beep(500, 1000, 0.12, 'sine', 0.1); if (w === 4) beep(700, 1700, 0.2, 'sine', 0.1);
   }
   S.spawn = (k, n = 1, mix = false) => { const p = aim(false), b = me.body, d = Math.hypot(p.x - b.x, p.z - b.z); if (d > 25) { p.x = b.x + (p.x - b.x) / d * 14; p.z = b.z + (p.z - b.z) / d * 14; p.y = 1; } send({ t: 'spawn', k, n, mix, p: [p.x, Math.max(0.6, p.y), p.z] }); beep(300, 600, 0.12, 'sine', 0.1); };

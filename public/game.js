@@ -5,6 +5,7 @@ import { makePlush } from './plush.js';
 import { createSandbox } from './sandbox-view.js';
 import { createMod } from './mod.js';
 import { makeGecko } from './gecko.js';
+import { model, shape, PLAIN } from './models.js';
 import { cyls, caps, boxes, ARENA, RIM_TOP, HALF, newBody, step, solidAt, inHall, roomBoxes, cameraBack, crossDoor, SHIFT, HALL } from './world.js';
 
 const $ = id => document.getElementById(id);
@@ -50,46 +51,11 @@ function buildScene() {
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   const ground = add(new THREE.CircleGeometry(ARENA + 1, 64), lam('#fff', { map: tex }), 0, 0, 0); ground.rotation.x = -Math.PI / 2;
 
-  // Rock rim
-  const rimGeo = new THREE.DodecahedronGeometry(1, 0), rim = new THREE.InstancedMesh(rimGeo, lam('#7b5c93', { flatShading: true }), 150), M = new THREE.Object3D();
-  for (let i = 0; i < 150; i++) {
-    const lvl = i % 2, a = i / 150 * Math.PI * 2;
-    M.position.set(Math.cos(a) * (ARENA + 2.2), lvl ? RIM_TOP - 2 : 1.4, Math.sin(a) * (ARENA + 2.2));
-    M.rotation.set(i, i * 2, i * 3); M.scale.setScalar(2.6 + (i * 7 % 5) * 0.22); M.updateMatrix(); rim.setMatrixAt(i, M.matrix);
-  }
-  scene.add(rim);
-
-  const stem = lam('#f3dcc0'), gill = lam('#d8a98f'), teal = lam('#2f9fa8'), coral = lam('#ff6b57', { emissive: '#6b1712' }), dot = lam('#fff1d0');
-  const rock = lam('#8d7198', { flatShading: true }), plank = lam('#c98f5a'), log = lam('#94603f'), block = lam('#6f7fc4');
-  const gems = ['#8ff0ff', '#ffa6e0', '#c6a5ff'].map(c => lam(c, { flatShading: true, emissive: c, emissiveIntensity: 0.25 }));
-  cyls.forEach((c, i) => {
-    const h = c.y1 - c.y0, y = c.y0 + h / 2;
-    if (c.kind === 'stem') add(new THREE.CylinderGeometry(c.r * 0.94, c.r, h - 0.3, 14), stem, c.x, y - 0.15, c.z);
-    if (c.kind === 'rock') add(new THREE.CylinderGeometry(c.r, c.r * 1.02, h, 9), rock, c.x, y, c.z);
-    if (c.kind === 'crystal') add(new THREE.CylinderGeometry(c.r * 0.82, c.r, h, 6), gems[i % 3], c.x, y, c.z).rotation.y = i;
-  });
-  // Mushroom tops: flat enough to run on, with a rounded lip
-  const capShape = [[0, 0], [0.9, 0], [0.97, -0.08], [1, -0.28], [0.95, -0.5], [0.8, -0.42], [0, -0.3]].map(p => new THREE.Vector2(p[0], p[1]));
-  for (const c of caps) {
-    const grp = new THREE.Group(); grp.position.set(c.x, c.y, c.z); scene.add(grp);
-    const prof = capShape.map(p => new THREE.Vector2(p.x * c.r, p.y * Math.min(2, c.r * 0.6))).reverse();
-    const top = new THREE.Mesh(new THREE.LatheGeometry(prof, 28), c.bouncy ? coral : teal); grp.add(top);
-    const under = new THREE.Mesh(new THREE.CircleGeometry(c.r * 0.82, 24), gill); under.rotation.x = Math.PI / 2; under.position.y = -0.52 * Math.min(2, c.r * 0.6); grp.add(under);
-    for (let k = 0; k < 7; k++) {
-      const a = k * 2.4, d = c.r * (0.25 + (k % 3) * 0.25), s = new THREE.Mesh(new THREE.CircleGeometry(c.r * (0.07 + (k % 2) * 0.05), 14), dot);
-      s.rotation.x = -Math.PI / 2; s.position.set(Math.cos(a) * d, 0.015, Math.sin(a) * d); grp.add(s);
-    }
-    if (c.bouncy) bouncers.push({ c, grp, t: 0 });
-  }
-  const mats = { plank, log, block };
-  for (const b of boxes) {
-    add(new THREE.BoxGeometry(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0), mats[b.kind], (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2);
-    if (b.kind === 'arch' || b.kind === 'door') { scene.children.at(-1).visible = false; continue; }
-    if (b.kind === 'plank') for (let x = b.x0 + 1; x < b.x1; x += 1.25) add(new THREE.BoxGeometry(0.07, 0.03, b.z1 - b.z0), log, x, b.y1 + 0.01, (b.z0 + b.z1) / 2);
-  }
-  // Grass tufts and floating spores
-  const tuft = new THREE.InstancedMesh(new THREE.ConeGeometry(0.12, 0.6, 4), lam('#79c994'), 500);
-  for (let i = 0; i < 500; i++) { const a = Math.random() * 6.28, d = Math.sqrt(Math.random()) * 45; M.position.set(Math.cos(a) * d, 0.25, Math.sin(a) * d); M.rotation.set((Math.random() - .5) * .6, a, (Math.random() - .5) * .6); M.scale.setScalar(0.6 + Math.random()); M.updateMatrix(); tuft.setMatrixAt(i, M.matrix); }
+  // Everything solid in the garden is one Blender model, built from the same measurements the game uses for climbing
+  for (let i = 0; i < 8; i++) scene.add(model('garden' + i)); const M = new THREE.Object3D();
+  for (const c of caps) if (c.bouncy) { const grp = new THREE.Group(); grp.position.set(c.x, c.y, c.z); grp.add(model('bouncer')); scene.add(grp); bouncers.push({ c, grp, t: 0 }); }
+  const tuft = new THREE.InstancedMesh(shape('tuft'), PLAIN, isTouch ? 320 : 520);
+  for (let i = 0; i < tuft.count; i++) { const a = Math.random() * 6.28, d = Math.sqrt(Math.random()) * 45; M.position.set(Math.cos(a) * d, 0, Math.sin(a) * d); M.rotation.y = a * 7; M.scale.setScalar(0.7 + Math.random() * 0.8); M.updateMatrix(); tuft.setMatrixAt(i, M.matrix); }
   scene.add(tuft);
   const sp = []; for (let i = 0; i < 160; i++) sp.push((Math.random() - .5) * 85, 1 + Math.random() * 14, (Math.random() - .5) * 85);
   const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
@@ -113,7 +79,7 @@ const V = () => new THREE.Vector3(), tmp = V(), tmp2 = V();
 class Critter {
   constructor(name, color, mine) {
     this.base = new THREE.Color(COLORS[color]); this.phase = Math.random() * 6; this.it = false; this.speed = 0; this.squash = 0; this.size = 1; this.lift = 0;
-    const g = makeGecko(this.base); this.root = g.root; this.head = g.head; this.tail = g.tail; this.arms = g.arms; this.skins = g.skins; this.bulbMat = g.tip;
+    const g = makeGecko(this.base, !mine); this.root = g.root; this.head = g.head; this.tail = g.tail; this.arms = g.arms; this.skins = g.skins; this.bulbMat = g.tip;
     scene.add(this.root);
     this.blob = new THREE.Mesh(G.blob, MAT.blob); this.blob.rotation.x = -Math.PI / 2; scene.add(this.blob);
     if (!mine) this.rename(name);
@@ -460,5 +426,6 @@ function frame(now) {
   camera.updateMatrixWorld(); sand.frame(dt, now, isTouch); if (sand.on) sand.shakeCam(dt); pig.frame(dt, now); bossView.frame(dt, now);
   pig.render();
 }
+$('menu').inert = false; for (const id of ['play', 'make', 'name', 'code']) $(id).disabled = false; $('status').textContent = '';
 requestAnimationFrame(frame);
 if (location.hostname === 'localhost') window.__sproingo = { me, sand, pig, others, get snap() { return snap; }, renderer };

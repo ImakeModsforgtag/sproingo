@@ -2,6 +2,7 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -33,7 +34,8 @@ const keyOk = k => ADMIN_ON && timingSafeEqual(hash(k), hash(ADMIN_KEY));
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml' };
+  '.css': 'text/css; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.glb': 'model/gltf-binary' };
+const zipped = new Map();      // files are squeezed once, then kept ready to send
 
 const server = http.createServer(async (req, res) => {
   let url;
@@ -42,9 +44,11 @@ const server = http.createServer(async (req, res) => {
   const file = path.join(PUBLIC, url === '/' ? 'index.html' : url);
   if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403).end(); return; }
   try {
-    const data = await readFile(file);
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-    res.end(data);
+    if (!zipped.has(file)) { const data = await readFile(file); zipped.set(file, { data, gz: gzipSync(data), tag: '"' + hash(data.toString('latin1')).toString('hex').slice(0, 20) + '"' }); }
+    const f = zipped.get(file), head = { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: f.tag, Vary: 'Accept-Encoding' };
+    if (req.headers['if-none-match'] === f.tag) { res.writeHead(304, head).end(); return; }
+    const gz = /\bgzip\b/.test(req.headers['accept-encoding'] || ''); if (gz) head['Content-Encoding'] = 'gzip';
+    res.writeHead(200, head); res.end(gz ? f.gz : f.data);
   } catch { res.writeHead(404).end('Not found'); }
 });
 

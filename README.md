@@ -94,4 +94,8 @@ Players type their own name, up to 14 characters. `names.js` blocks rude names a
 
 * `public/world.js`: `TUNE` has speed, jump and gravity. `buildMap` has the map.
 * `server.js`: round length, number of bots and room size are at the top.
-* `public/gecko.js`: the player character, its shapes and its textures.
+* `public/models.glb`: every 3D model, made in Blender. The scripts in `blender` build it.
+
+## Changing the models
+
+Edit the shapes and colors in `blender/characters.py` or `blender/props.py`, then with Blender 5 installed run `blender --background --python blender/build_models.py`. That makes a new `public/models.glb`. `blender/shrink.mjs` makes it smaller for phones, and the game expects it to be run.

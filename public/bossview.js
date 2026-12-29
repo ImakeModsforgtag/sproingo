@@ -1,27 +1,19 @@
 // Draws Grumblewheek, his food, and the fullness bar.
 import * as THREE from 'three';
 import { HALF, inHall } from './world.js';
-import { makePig, carrot } from './pigroom.js';
-import { joinParts } from './gecko.js';
+import { carrot } from './pigroom.js';
+import { model } from './models.js';
 
-const $ = id => document.getElementById(id), lam = (c, o) => new THREE.MeshLambertMaterial({ color: c, ...o });
+const $ = id => document.getElementById(id);
 const add = (g, geo, mat, p, s = [1, 1, 1], r = [0, 0, 0]) => { const m = new THREE.Mesh(geo, mat); m.position.set(...p); m.scale.set(...s); m.rotation.set(...r); g.add(m); return m; };
 const SIZE = 4.2, RANGE = 11; let mats;
-function hay() { const g = new THREE.Group(); add(g, new THREE.BoxGeometry(0.85, 0.55, 0.6), mats.hay, [0, 0, 0]); for (const x of [-0.22, 0.22]) add(g, new THREE.BoxGeometry(0.06, 0.58, 0.63), mats.string, [x, 0, 0]); for (let i = 0; i < 9; i++) add(g, new THREE.BoxGeometry(0.03, 0.3, 0.03), mats.hay, [Math.sin(i * 2.4) * 0.36, 0.25, Math.cos(i * 2.4) * 0.24], undefined, [i, 0, i * 1.7]); joinParts(g, 'haybit'); return g; }
-function makeBoss() {
-  const root = new THREE.Group(), pig = makePig(4); root.add(pig); const extra = new THREE.Group(); pig.add(extra);
-  // shaggy mane, stormy brows, a dinner napkin and an empty bowl for a hat
-  for (let i = 0; i < 34; i++) { const a = i * 2.4, z = 0.22 - (i % 7) * 0.13; add(extra, new THREE.ConeGeometry(0.07, 0.34, 5), i % 3 ? mats.mane : mats.streak, [Math.sin(a) * 0.36, 0.62 + Math.cos(a) * 0.2, z], undefined, [-0.9, 0, -Math.sin(a) * 0.9]); }
-  for (const s of [-1, 1]) add(extra, new THREE.BoxGeometry(0.2, 0.05, 0.06), mats.dark, [s * 0.18, 0.7, 0.66], undefined, [0, 0, s * 0.5]);
-  add(extra, new THREE.ConeGeometry(0.24, 0.34, 4), mats.napkin, [0, 0.2, 0.62], [1, 1, 0.25], [Math.PI, 0, 0]); for (let i = 0; i < 4; i++) add(extra, new THREE.SphereGeometry(0.025, 6, 6), mats.dot, [(i % 2 ? 0.07 : -0.07) * (i > 1 ? 0.5 : 1), 0.29 - (i >> 1) * 0.1, 0.685]);
-  add(extra, new THREE.CylinderGeometry(0.14, 0.2, 0.13, 18), mats.bowl, [0, 0.86, 0.34], undefined, [0.15, 0, 0.12]); joinParts(extra, 'bossbits');
-  root.scale.setScalar(SIZE); return { root, pig };
-}
+const hay = () => { const g = new THREE.Group(); g.add(model('hay')); return g; };
+function makeBoss() { const root = new THREE.Group(), pig = new THREE.Group(); pig.add(model('boss')); root.add(pig); root.scale.setScalar(SIZE); return { root, pig }; }
 
 export function createBossView({ scene, me, send, feed, big, beep, who, nameOf, earn }) {
   const B = { on: false }; let boss = null, from = { x: 0, z: 0, r: 0 }, to = from, at = 0, state = null, carry = [], hop = 0, squash = 0, sleeping = 0, away = 0, rings = [];
   const food = new Map(), flying = [];
-  const ready = () => { mats ??= { hay: lam('#efcb62'), string: lam('#a0522d'), mane: lam('#51406b'), streak: lam('#d9c7f0'), dark: lam('#1c1230'), napkin: lam('#ff5f6d'), dot: lam('#fff'), bowl: lam('#5fc9e8'), beam: new THREE.MeshBasicMaterial({ color: '#fff2b0', transparent: true, opacity: 0.22, depthWrite: false }), ring: new THREE.MeshBasicMaterial({ color: '#ffd15c', transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }) }; };
+  const ready = () => { mats ??= { beam: new THREE.MeshBasicMaterial({ color: '#fff2b0', transparent: true, opacity: 0.22, depthWrite: false }), ring: new THREE.MeshBasicMaterial({ color: '#ffd15c', transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }) }; };
   const drop = () => { if (boss) scene.remove(boss.root); boss = null; };
   function text() {
     $('boss').hidden = !B.on; if (!B.on || !state) return;
