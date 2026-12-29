@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createPigRoom } from './pigroom.js';
+import { createPigRoom, makeChair } from './pigroom.js';
 import { makePlush } from './plush.js';
 import { createSandbox } from './sandbox-view.js';
 import { createMod } from './mod.js';
@@ -126,6 +126,8 @@ class Critter {
     if (on === !!this.toy) return; if (!on) { this.arms[1].mitt.remove(this.toy); this.toy = null; return; }
     this.toy = makePlush(); this.toy.position.set(0, 0.1, 0.04); this.arms[1].mitt.add(this.toy);
   }
+  // The Piggy Police time-out chair
+  sit(on) { if (on === !!this.chair) return; if (on) { this.chair = makeChair(); this.root.add(this.chair); } else { this.root.remove(this.chair); this.chair = null; } }
   setIt(on) {
     this.it = on; for (const m of this.skins) { m.color.set(on ? '#ffd15c' : this.base); m.emissive.set(on ? '#b04c0c' : '#000'); } this.bulbMat.emissive.set(on ? '#ff5a2c' : '#000');
   }
@@ -143,6 +145,7 @@ class Critter {
     this.head.position.y = ground ? Math.abs(Math.sin(this.phase)) * 0.14 * run - sq * 0.4 : 0;
     this.head.rotation.x = climb ? -0.25 : run * 0.22; this.head.rotation.z = Math.sin(this.phase) * 0.1 * run;
     this.head.scale.set(1 + sq, 1 - sq + Math.sin(this.phase * 0.7) * 0.02, 1 + sq);
+    if (this.chair) { this.wiggle = Math.max(0, (this.wiggle || 0) - dt * 3); this.head.position.y = 0.1; this.head.rotation.x = 0; this.head.rotation.z = Math.sin(performance.now() / 45) * (0.03 + 0.2 * this.wiggle); this.chair.rotation.z = -this.head.rotation.z * 0.5; }
     this.tail.rotation.y = Math.sin(this.phase * 0.8) * (0.12 + 0.25 * run); this.tail.rotation.x = ground ? 0 : 0.25;
     for (const a of this.arms) {
       const p = this.phase + (a.side > 0 ? Math.PI : 0), s = Math.sin(p), c = Math.cos(p);
@@ -152,6 +155,7 @@ class Critter {
       if (firstPerson && !climb) { tmp.y += 0.3; tmp.z += 0.95; tmp.x *= 0.85; }
       if (this.gun && a.side < 0 && !climb) tmp.set(firstPerson ? -0.4 : -0.95, firstPerson ? 0.12 : 0.1, firstPerson ? 0.75 : 0.35);
       if (this.toy && a.side > 0 && !climb) tmp.set(firstPerson ? 0.55 : 0.9, (firstPerson ? -0.12 : 0) + Math.abs(Math.sin(this.phase)) * 0.06 * run, firstPerson ? 0.95 : 0.35);
+      if (this.chair) tmp.set(a.side * 0.5, -0.12, 0.12);
       a.at.lerp(tmp, Math.min(1, dt * 18)); a.mitt.position.copy(a.at);
       a.coil.position.set(a.side * (firstPerson ? 0.5 : 0.34), firstPerson ? -0.2 : 0.02 + this.head.position.y, 0.05);
       const len = Math.max(0.1, a.coil.position.distanceTo(a.at)); a.coil.scale.set(1, 1, len); a.mitt.rotation.x = climb ? -1.35 : this.toy && a.side > 0 ? 0 : this.gun && a.side < 0 ? -pitch - (firstPerson ? 0 : 0.08) : ground ? 0.1 : -0.6;
@@ -215,7 +219,7 @@ function leave(why) {
 }
 const sand = createSandbox({ scene, camera, me, feed, big, beep, noise, send: m => send(m) });
 const send = m => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
-const pig = createPigRoom({ scene, camera, renderer, me, sand, feed, big, beep, store, send: m => send(m), critters: () => [...(me.critter ? [[me.critter, roster.get(me.id)?.gear || 0]] : []), ...[...others].map(([id, o]) => [o.critter, roster.get(id)?.gear || 0])] });
+const pig = createPigRoom({ who: id => id === me.id ? me.critter : others.get(id)?.critter, nameOf: id => nameOf(id), players: () => [...roster].filter(([id]) => id !== me.id).map(([id, r]) => ({ id, name: r.name + (r.bot ? ' (bot)' : '') })), scene, camera, renderer, me, sand, feed, big, beep, store, send: m => send(m), critters: () => [...(me.critter ? [[me.critter, roster.get(me.id)?.gear || 0]] : []), ...[...others].map(([id, o]) => [o.critter, roster.get(id)?.gear || 0])] });
 const mod = createMod({ me, send, players: () => [...roster].map(([id, r]) => ({ id, name: r.name + (id === me.id ? ' (me)' : r.bot ? ' (bot)' : '') })) });
 
 const setName = n => { look1.name = n; store.set('name', n); $('name').value = n; };
@@ -232,7 +236,7 @@ function onMsg(m) {
     $('btnCode').textContent = 'Room ' + m.room; playing = true; $('menu').hidden = true; $('hud').hidden = false; $('status').textContent = '';
     wantBox = m.box; sand.enter(m.box); pig.join(m.pig); showTouch(); resize(); announce(m.mode);
   } else if (['ents', 'shot', 'boom', 'pop', 'push', 'ko', 'full'].includes(m.t)) sand.message(m, performance.now());
-  else if (['scan', 'blocked', 'pigfx'].includes(m.t)) pig.message(m, performance.now());
+  else if (['scan', 'blocked', 'pigfx', 'arrest', 'jail', 'free', 'say'].includes(m.t)) pig.message(m, performance.now());
   else if (m.t === 'roster') {
     roster = new Map(m.ps.map(([id, name, color, bot, plush, gear]) => [id, { name, color, bot, plush, gear }])); mod.refresh();
     for (const [id, o] of others) if (!roster.has(id)) { o.critter.remove(); others.delete(id); }
@@ -244,8 +248,8 @@ function onMsg(m) {
     snap = m; const now = performance.now();
     for (const p of m.ps) {
       const it = !!(p[5] & 1);
-      if (p[0] === me.id) { me.it = it; me.critter.size = p[7]; me.hp = p[8]; sand.arm(me.critter, sand.on ? sand.weapon : -1); if (me.critter.it !== it) me.critter.setIt(it); continue; }
-      const o = others.get(p[0]); if (!o) continue; o.critter.size = p[7]; sand.arm(o.critter, sand.on ? p[9] : -1);
+      if (p[0] === me.id) { me.it = it; me.critter.size = p[7]; me.hp = p[8]; me.jailed = !!(p[5] & 16); me.critter.sit(me.jailed); sand.arm(me.critter, sand.on ? sand.weapon : -1); if (me.critter.it !== it) me.critter.setIt(it); continue; }
+      const o = others.get(p[0]); if (!o) continue; o.critter.size = p[7]; o.critter.sit(!!(p[5] & 16)); sand.arm(o.critter, sand.on ? p[9] : -1);
       o.snaps.push({ at: now, x: p[1], y: p[2], z: p[3], r: p[4], f: p[5] }); if (o.snaps.length > 12) o.snaps.shift();
       if (o.critter.it !== it) o.critter.setIt(it); o.critter.root.visible = o.critter.blob.visible = !(p[5] & 8);
     }
@@ -388,7 +392,8 @@ function control() {
   const k = c => keys.has(c) ? 1 : 0;
   const side = stick.x + k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft'), fwd = -stick.y + k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown');
   const s = Math.sin(me.yaw), c = Math.cos(me.yaw);
-  if (me.frozen) { jumpTap = false; return { mx: 0, mz: 0, jump: false, grab: false }; }
+  if (me.jailed && jumpTap) { send({ t: 'wiggle' }); me.critter.wiggle = 1; beep(200, 320, 0.06, 'square', 0.05); }
+  if (me.frozen || me.jailed) { jumpTap = false; return { mx: 0, mz: 0, jump: false, grab: false }; }
   const inp = { speed: (me.speed || 1) * (me.zoom > performance.now() ? 1.4 : 1), mx: s * fwd - c * side, mz: c * fwd + s * side, jump: jumpTap, grab: grabMouse || grabTouch || keys.has('ShiftLeft') || keys.has('ShiftRight') };
   jumpTap = false; return inp;
 }
@@ -414,7 +419,7 @@ function frame(now) {
   demo.root.visible = demo.blob.visible = false;
   const b = me.body; acc += dt;
   while (acc >= STEP) {
-    acc -= STEP; prev.x = b.x; prev.y = b.y; prev.z = b.z; if (me.fly && !me.frozen) flyStep(b); else step(b, control(), STEP);
+    acc -= STEP; prev.x = b.x; prev.y = b.y; prev.z = b.z; if (me.fly && !me.frozen && !me.jailed) flyStep(b); else step(b, control(), STEP);
     if (b.crossed) { prev.x += SHIFT.x * b.crossed; prev.z += SHIFT.z * b.crossed; const r = me.critter.root.position; r.x += SHIFT.x * b.crossed; r.z += SHIFT.z * b.crossed; b.crossed = 0; }
     if (b.y > 38) { b.y = 38; b.vy = Math.min(0, b.vy); }
     if (b.event) { sfx[b.event]?.(); if (b.event === 'bounce') { let n = null, d = 9; for (const q of bouncers) { const e = Math.hypot(q.c.x - b.x, q.c.z - b.z); if (e < d) { d = e; n = q; } } if (n) n.t = 1; } }

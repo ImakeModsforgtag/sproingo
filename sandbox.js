@@ -38,7 +38,7 @@ export class Sandbox {
     }
     if (m.t === 'fire') {
       const w = valid(WEAPONS, m.w) && WEAPONS[m.w], d = m.d;
-      if (!w || (w.special && !me.pig) || !Array.isArray(d) || d.length !== 3 || !d.every(Number.isFinite) || now < (me.nextFire || 0) || me.frozen) return;
+      if (!w || (w.special && !me.pig) || !Array.isArray(d) || d.length !== 3 || !d.every(Number.isFinite) || now < (me.nextFire || 0) || me.frozen || me.jail) return;
       const l = Math.hypot(...d); if (l < 0.01) return;
       me.nextFire = now + w.wait * 1000 * 0.8; me.weapon = m.w;
       const v = d.map(c => c / l), p = [me.b.x, me.b.y + 0.35, me.b.z];

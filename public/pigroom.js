@@ -28,6 +28,16 @@ export function makePig(v = 0) {
 }
 function carrot() { const g = new THREE.Group(); put(g, new THREE.ConeGeometry(0.13, 0.55, 10), M.carrot, [0, 0, 0], [1, 1, 1], [Math.PI, 0, 0]); for (let i = 0; i < 3; i++) put(g, ball(0.07, 6, 6), M.leaf, [Math.sin(i * 2.1) * 0.05, 0.38, Math.cos(i * 2.1) * 0.05], [0.5, 2, 0.5]); joinParts(g, 'carrot'); return g; }
 
+// Time-out chair with carrot-vine ropes
+export function makeChair() {
+  const g = new THREE.Group(); put(g, box(0.9, 0.1, 0.85), M.plank, [0, -0.42, -0.02]); put(g, box(0.9, 0.9, 0.1), M.plank, [0, 0.05, -0.5]); put(g, box(1, 0.16, 0.14), M.wood, [0, 0.55, -0.5]);
+  for (const x of [-0.38, 0.38]) for (const z of [-0.4, 0.34]) put(g, box(0.1, 0.24, 0.1), M.wood, [x, -0.54, z]);
+  for (const [y, r] of [[-0.22, 0.47], [-0.06, 0.49], [0.1, 0.46]]) put(g, new THREE.TorusGeometry(r, 0.035, 8, 28), M.leaf, [0, y, 0], [1.12, 1, 1], [Math.PI / 2 + 0.06, 0, y]);
+  put(g, new THREE.TorusGeometry(0.1, 0.03, 6, 14), M.leaf, [-0.1, -0.03, 0.52], [1.3, 0.8, 1]); put(g, new THREE.TorusGeometry(0.1, 0.03, 6, 14), M.leaf, [0.12, -0.03, 0.52], [1.3, 0.8, 1]);
+  joinParts(g, 'chair'); return g;
+}
+function officer(i) { const g = makePig(i % 4), cap = new THREE.Group(); M.navy ??= lam('#3a5bd0'); put(cap, tube(0.23, 0.19, 0.14), M.navy, [0, 0.86, 0.38]); put(cap, box(0.32, 0.03, 0.18), M.dark, [0, 0.8, 0.58]); put(cap, ball(0.05, 8, 6), M.gold, [0, 0.87, 0.6]); joinParts(cap, 'cap'); g.add(cap); return g; }
+
 // Things a gecko can wear. bit 1 = armor, bit 2 = piggy buddy
 export function dress(critter, gear) {
   if (critter.gearOn === gear) return; critter.gearOn = gear; if (critter.wear) critter.head.remove(critter.wear); if (!gear) { critter.wear = null; return; }
@@ -50,7 +60,7 @@ const ITEMS = [
   { id: 'snack', name: 'Zoomies Snack', price: 10, text: 'Run faster for 30 seconds.' }
 ];
 
-export function createPigRoom({ scene, camera, renderer, me, send, feed, big, beep, store, sand, critters }) {
+export function createPigRoom({ scene, camera, renderer, me, send, feed, big, beep, store, sand, critters, who, nameOf, players }) {
   const P = { open: false, owner: false }, pigs = [], carrots = [], cx = HALL.x;
   let scanT = 0, waitScan = 0, swing = 0, near = null, panel = null, buddyUntil = 0;
   let save; try { save = JSON.parse(store.get('pig')) } catch {} save = { carrots: 50, own: {}, on: {}, ...save };
@@ -134,7 +144,13 @@ export function createPigRoom({ scene, camera, renderer, me, send, feed, big, be
   }
   function menu() {
     show('Piggy mod menu', p => { const g = document.createElement('div'); g.className = 'grid'; const act = d => () => send({ t: 'pig', do: d });
-      g.append(btn('Guinea pig stampede', act('stampede')), btn('Carrot rain', act('rain')), btn('Everyone gets a buddy', act('buddies')), btn('Giant WHEEK', act('wheek')), btn('Piggy size me', act('tiny')), btn('Normal size me', act('normal')), btn('Zoomies', () => { me.zoom = performance.now() + 15000; wheek(); })); p.append(g); });
+      g.append(btn('Guinea pig stampede', act('stampede')), btn('Carrot rain', act('rain')), btn('Everyone gets a buddy', act('buddies')), btn('Giant WHEEK', act('wheek')), btn('Piggy size me', act('tiny')), btn('Normal size me', act('normal')), btn('Zoomies', () => { me.zoom = performance.now() + 15000; wheek(); })); p.append(g);
+      const h = document.createElement('b'), s = document.createElement('select'), r = document.createElement('div'); h.textContent = 'Piggy Police'; r.className = 'police'; s.setAttribute('aria-label', 'Player to arrest');
+      for (const q of players()) s.append(Object.assign(document.createElement('option'), { value: q.id, textContent: q.name }));
+      // The brother button: he asked for this one himself
+      const bro = players().find(q => q.name === 'ColtieBoltie1');
+      if (bro) { const b = btn('Arrest ColtieBoltie1!', () => { send({ t: 'pig', do: 'arrest', id: bro.id }); close(); }); b.className = 'bro'; r.append(b); }
+      r.append(h, s, btn('Send the army', () => { send({ t: 'pig', do: 'arrest', id: +s.value }); close(); })); p.append(r); });
   }
   P.menu = () => { if (panel) close(); else if (P.owner) menu(); };
   P.act = () => { if (panel) return close(); if (near?.shop) shop(); else if (near?.pig) { const q = near.pig; q.pet = performance.now() + 6000; q.hop = 1; wheek(); P.earn(2); feed('Wheek! +2 carrots'); } else if (P.open) menu(); };
@@ -142,9 +158,17 @@ export function createPigRoom({ scene, camera, renderer, me, send, feed, big, be
 
   P.join = owner => { P.owner = owner; P.open = false; me.body.door = false; scanT = 0; swing = 0; close(); $('btnPig').hidden = true; $('carrots').hidden = !owner; keep(); wearIt(); };
   P.leave = () => { P.join(false); $('act').hidden = true; };
-  const running = [], rain = [];
+  const running = [], rain = [], squads = new Map();
   P.message = (m, now) => {
     if (m.t === 'scan') { scanT = 0; waitScan = now + 4000; if (m.ok) { P.open = true; me.body.door = true; $('btnPig').hidden = false; iris.color.set('#7cf2c4'); big('ACCESS GRANTED', 'Walk through the door.', 2500); wheek(); } else { iris.color.set('#ff4a5a'); beep(300, 90, 0.5, 'sawtooth', 0.15); setTimeout(() => big('ACCESS DENIED', 'The eye does not know you.', 2200), 60); } }
+    else if (m.t === 'say') feed(m.text);
+    else if (m.t === 'arrest') {
+      const c = who(m.id); if (!c) return; const t = c.root.position, pigs = [];
+      for (let i = 0; i < 14; i++) { const g = officer(i), a = i / 14 * 6.28; g.position.set(t.x + Math.cos(a) * 15, 0, t.z + Math.sin(a) * 15); scene.add(g); pigs.push({ g, a }); }
+      squads.set(m.id, { pigs, mode: 'chase', until: now + 16000 }); [0, 0.5, 1].forEach(wheek);
+      if (m.id === me.id) big('PIGGY POLICE!', 'A guinea pig army is after you!', 2600); else feed(`The Piggy Police are after ${nameOf(m.id)}!`);
+    } else if (m.t === 'jail') { const q = squads.get(m.id); if (q) q.mode = 'guard'; beep(180, 90, 0.2, 'square', 0.1); if (m.id === me.id) big('TIME OUT!', 'Tap jump fast to wiggle free.', 3500); else feed(`${nameOf(m.id)} is in the time-out chair`); }
+    else if (m.t === 'free') { const q = squads.get(m.id); if (q) { q.mode = 'leave'; q.until = now + 2500; } if (m.id === me.id) big(m.early ? 'You wiggled free!' : 'You are free!', '', 1500); else feed(m.early ? `${nameOf(m.id)} wiggled free!` : `${nameOf(m.id)} is free`); beep(400, 900, 0.2, 'triangle', 0.14); }
     else if (m.t === 'blocked') { feed(m.me ? 'Your Hay Armor blocked a tag!' : 'Their Hay Armor blocked you!'); beep(500, 200, 0.2, 'square', 0.08); }
     else if (m.t === 'pigfx') {
       wheek(); if (m.do === 'wheek') [0.4, 0.8, 1.2].forEach(wheek); if (m.do === 'buddies') buddyUntil = now + 20000;
@@ -180,6 +204,14 @@ export function createPigRoom({ scene, camera, renderer, me, send, feed, big, be
     $('act').hidden = !near || !!panel; if (near) $('act').textContent = near.text + ' (G)';
     for (let i = running.length - 1; i >= 0; i--) { const r = running[i]; r.g.position.x += r.v * dt; r.g.position.y = Math.abs(Math.sin(now / 80 + i)) * 0.3; if (r.g.position.x > 50) { scene.remove(r.g); running.splice(i, 1); } }
     for (let i = rain.length - 1; i >= 0; i--) { const r = rain[i]; r.life -= dt; r.v -= 12 * dt; r.g.position.y += r.v * dt; r.g.rotation.x += dt * 3; if (r.g.position.y < 0.2) { r.g.position.y = 0.2; r.v *= -0.35; } if (r.life < 0) { scene.remove(r.g); rain.splice(i, 1); } }
+    for (const [id, q] of squads) {
+      const c = who(id), t = c?.root.position;
+      if (!c || now > q.until) { for (const p of q.pigs) scene.remove(p.g); squads.delete(id); continue; }
+      q.pigs.forEach((p, i) => {
+        const g = p.g; if (q.mode === 'guard') p.a += dt * 0.7; const r = q.mode === 'leave' ? 40 : q.mode === 'guard' ? 2 + (i % 2) * 0.7 : 1.3, ex = t.x + Math.cos(p.a) * r - g.position.x, ez = t.z + Math.sin(p.a) * r - g.position.z, l = Math.hypot(ex, ez) || 1, v = Math.min(l, dt * (q.mode === 'guard' ? 4 : 11));
+        g.position.x += ex / l * v; g.position.z += ez / l * v; const ground = c.blob.position.y - 0.04; g.position.y = (l < 6 ? ground : 0) + Math.abs(Math.sin(now / 70 + i)) * 0.25; if (l > 0.1) g.rotation.y = Math.atan2(ex, ez);
+      });
+    }
     for (const [c, g] of critters()) dress(c, g | (now < buddyUntil ? 2 : 0));
   };
   return P;

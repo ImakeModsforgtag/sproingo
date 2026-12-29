@@ -134,8 +134,25 @@ class Room {
     p.ws.send('{"t":"push","v":[0,9,13]}');
     if (this.phase === 'play' && !p.it) { if (this.mode === 'classic') for (const o of this.players.values()) o.it = false; this.makeIt(p, null, now); }
   }
-  piggy(p, what) {
+  // Piggy Police: 3 seconds of chasing, then up to 10 in the time-out chair. Tapping jump gets you out sooner.
+  arrest(p, id) {
+    const now = Date.now(), who = this.players.get(id), say = text => p.ws.send(JSON.stringify({ t: 'say', text }));
+    if (!who || who === p) return;
+    if (now < p.policeAt) return say(`The Piggy Police need ${Math.ceil((p.policeAt - now) / 1000)} more seconds to rest.`);
+    if (who.away || who.jail || who.chase) return say('They cannot be arrested right now.');
+    if (now < who.pardon) return say(`${who.name} was just arrested. Pick someone else for now.`);
+    p.policeAt = now + 15000; who.chase = now + 3000; who.pardon = now + (who.name === 'ColtieBoltie1' ? 16000 : 60000); this.send({ t: 'arrest', id: who.id, by: p.id });
+  }
+  free(p, early) { p.jail = 0; this.send({ t: 'free', id: p.id, early }); }
+  police(now) {
+    for (const p of this.players.values()) {
+      if (p.chase && now > p.chase) { p.chase = 0; if (!p.away) { p.jail = now + 10000; p.wiggles = 0; p.jailX = p.b.x; p.jailZ = p.b.z; this.send({ t: 'jail', id: p.id }); } }
+      else if (p.jail && now > p.jail) this.free(p, false);
+    }
+  }
+  piggy(p, what, id) {
     const now = Date.now(); if (!p.vip) return;
+    if (what === 'arrest') { this.arrest(p, id); return; }
     if (what === 'tiny' || what === 'normal') { p.size = what === 'tiny' ? 0.55 : 1; return; }
     if (!['stampede', 'rain', 'buddies', 'wheek'].includes(what) || now - p.pigAt < 3000) return;
     p.pigAt = now; this.send({ t: 'pigfx', do: what });
@@ -160,7 +177,8 @@ class Room {
     const now = Date.now(), all = [...this.players.values()];
     this.left -= dt;
     // Phone locked, tab hidden, or inside the secret hall: out of play
-    for (const p of all) { p.idle = !p.bot && now - p.lastMove > 5000; const away = p.idle || inHall(p.b); if (away !== p.away) { p.away = away; this.ensureIt(); } }
+    for (const p of all) { p.idle = !p.bot && now - p.lastMove > 5000; const away = p.idle || inHall(p.b) || p.jail > 0; if (away !== p.away) { p.away = away; this.ensureIt(); } }
+    this.police(now);
     if (this.box) this.box.update(dt);
     else if (this.phase === 'break') { if (this.left <= 0) this.startRound(); }
     else {
@@ -175,7 +193,7 @@ class Room {
     this.send({
       t: 'snap', left: Math.max(0, Math.ceil(this.left)), phase: this.phase, mode: this.mode,
       ps: all.map(p => [p.id, +p.b.x.toFixed(2), +p.b.y.toFixed(2), +p.b.z.toFixed(2), +p.yaw.toFixed(2),
-        (p.it ? 1 : 0) | (p.climb ? 2 : 0) | (p.ground ? 4 : 0) | (p.idle ? 8 : 0), Math.round(p.score), p.size, Math.ceil(p.hp), p.weapon])
+        (p.it ? 1 : 0) | (p.climb ? 2 : 0) | (p.ground ? 4 : 0) | (p.idle ? 8 : 0) | (p.jail ? 16 : 0), Math.round(p.score), p.size, Math.ceil(p.hp), p.weapon])
     });
   }
   checkTags(all, now) {
@@ -197,7 +215,7 @@ class Room {
 function makePlayer(ws, name, color, bot) {
   const [x, y, z] = spawnPoint();
   return { id: nextId++, ws, name, color, bot, b: newBody(x, y, z), yaw: 0, it: false, score: 0, tags: 0,
-    freezeTag: 0, lastBy: 0, gear: 0, shield: 1, pig: false, vip: false, scanAt: 0, pigAt: 0, idle: false, size: 1, hp: 100, weapon: 0, safe: false, frozen: false, admin: false, freePass: 0, away: false, climb: false, ground: true, lastMove: Date.now(), budget: 40, budgetAt: Date.now(),
+    freezeTag: 0, lastBy: 0, gear: 0, shield: 1, pig: false, vip: false, scanAt: 0, pigAt: 0, policeAt: 0, chase: 0, jail: 0, pardon: 0, wiggles: 0, wiggleAt: 0, idle: false, size: 1, hp: 100, weapon: 0, safe: false, frozen: false, admin: false, freePass: 0, away: false, climb: false, ground: true, lastMove: Date.now(), budget: 40, budgetAt: Date.now(),
     ai: { wx: 0, wz: 0, wanderT: 0, stuck: 0, side: 1, sideT: 0, skill: 0.78 + Math.random() * 0.14 } };
 }
 
@@ -205,6 +223,7 @@ function makePlayer(ws, name, color, bot) {
 function botThink(p, room, dt) {
   const s = p.b, ai = p.ai;
   if (p.frozen) return;
+  if (p.jail) { step(s, { mx: 0, mz: 0 }, dt); p.climb = false; p.ground = s.ground; if (Math.random() < dt * 1.5 && ++p.wiggles >= 9) room.free(p, true); return; }
   s.gravMul = room.grav;
   let mx = 0, mz = 0, jump = false, grab = false, near = null, best = 1e9;
   for (const o of room.players.values()) {
@@ -292,7 +311,8 @@ wss.on('connection', ws => {
     } else if (m.t === 'do' && me) {
       if (me.admin) room.admin(me, m);
     } else if (me && m.t === 'scan') room.scan(me);
-    else if (me && m.t === 'pig') room.piggy(me, m.do);
+    else if (me && m.t === 'pig') room.piggy(me, m.do, m.id);
+    else if (me && m.t === 'wiggle') { if (me.jail && now - me.wiggleAt > 90) { me.wiggleAt = now; if (++me.wiggles >= 15) room.free(me, true); } }
     else if (me && m.t === 'gear') { if (me.pig && [0, 1, 2, 3].includes(m.g) && m.g !== me.gear) { me.gear = m.g; room.sendRoster(); }
     } else if (me && room.box && ['fire', 'spawn', 'clear', 'w'].includes(m.t)) {
       room.box.message(me, m);
@@ -304,7 +324,7 @@ wss.on('connection', ws => {
       const inside = p[0] > 500, k = inside === inHall(me.b) ? 0 : inside ? 1 : -1;      // going through the secret door is not a teleport
       const d = Math.hypot(p[0] - me.b.x - SHIFT.x * k, p[1] - me.b.y, p[2] - me.b.z - SHIFT.z * k);
       const place = inside ? me.vip && Math.abs(p[0] - HALL.x) < HALL.half && p[2] < 0.6 && p[2] > -HALL.long && p[1] < HALL.high : Math.hypot(p[0], p[2]) < ARENA + 0.5;
-      const ok = (me.admin || now < me.freePass || d <= me.budget) && place && p[1] > HALF - 0.3 && p[1] < 40;
+      const ok = (me.admin || now < me.freePass || d <= me.budget) && place && (!me.jail || now < me.freePass || Math.hypot(p[0] - me.jailX, p[2] - me.jailZ) < 4) && p[1] > HALF - 0.3 && p[1] < 40;
       me.lastMove = now;
       if (!ok) { ws.send(JSON.stringify({ t: 'tp', p: [me.b.x, me.b.y, me.b.z] })); return; }
       me.budget = Math.max(0, me.budget - d);

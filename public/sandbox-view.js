@@ -103,7 +103,7 @@ export function createSandbox({ scene, camera, me, send, feed, big, beep, noise 
 
   S.frame = (dt, now, touch) => {
     if (!S.on) return; wait -= dt;
-    if (S.hold && wait <= 0 && !me.frozen) {
+    if (S.hold && wait <= 0 && !me.frozen && !me.jailed) {
       const W = WEAPONS[S.weapon], b = me.body, p = aim(touch); wait = W.wait; muzzle.set(b.x, b.y + 0.35, b.z);
       if (W.drop) { const t = p.distanceTo(muzzle) / W.speed; p.y += 0.5 * W.drop * t * t; }
       const d = p.sub(muzzle).normalize(); send({ t: 'fire', w: S.weapon, d: d.toArray().map(c => +c.toFixed(3)) }); draw(S.weapon, muzzle.clone(), d);
