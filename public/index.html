@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#251640">
+<title>SPROINGO: springy multiplayer tag</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="hud" hidden>
+  <div id="danger"></div>
+  <div id="top"><span id="mode"></span><b id="clock">0:00</b><span id="role"></span></div>
+  <ol id="scores"></ol>
+  <div id="tools">
+    <button id="btnCode" title="Copy the invite link"></button>
+    <button id="btnCam" title="Change camera (V)">View</button>
+    <button id="btnMute" title="Sound on or off (M)">Sound on</button>
+  </div>
+  <div id="feed" aria-live="polite"></div>
+  <div id="big"></div>
+  <div id="cross"></div>
+  <div id="help"></div>
+  <div id="touch" hidden>
+    <div id="stick"><i></i></div>
+    <button id="tGrab">GRAB</button>
+    <button id="tJump">JUMP</button>
+  </div>
+</div>
+
+<main id="menu">
+  <h1>SPROINGO</h1>
+  <p class="sub">Springy tag in a mushroom garden. Don't get caught glowing.</p>
+  <div class="who">
+    <button id="dice" title="Pick a new name">New name</button>
+    <strong id="name"></strong>
+  </div>
+  <div id="colors" role="group" aria-label="Color"></div>
+  <button id="play" class="go">Play now</button>
+  <div class="row">
+    <button id="make">Make a private room</button>
+    <form id="joinForm"><input id="code" maxlength="4" placeholder="CODE" aria-label="Room code" autocomplete="off" autocapitalize="characters" spellcheck="false"><button>Join</button></form>
+  </div>
+  <p id="status" role="status"></p>
+</main>
+<script type="module" src="game.js"></script>
+</body>
+</html>

@@ -1,0 +1,396 @@
+import * as THREE from 'three';
+import { cyls, caps, boxes, ARENA, RIM_TOP, HALF, newBody, step, findWall, solidAt } from './world.js';
+
+const $ = id => document.getElementById(id);
+const COLORS = ['#7cf2c4', '#ff8fb8', '#6fb7ff', '#c79bff', '#ff8a5c', '#b8e65c', '#f4ead8', '#3fc9c9'];
+const NAME_A = ['Bouncy', 'Zippy', 'Wobbly', 'Sneaky', 'Turbo', 'Fuzzy', 'Mighty', 'Loopy', 'Cosmic', 'Sleepy', 'Jumpy', 'Silly'];
+const NAME_B = ['Noodle', 'Pickle', 'Waffle', 'Button', 'Biscuit', 'Comet', 'Pebble', 'Muffin', 'Rocket', 'Sprout', 'Nugget', 'Turnip'];
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const store = { get(k) { try { return localStorage.getItem('sproingo.' + k); } catch { return null; } }, set(k, v) { try { localStorage.setItem('sproingo.' + k, v); } catch {} } };
+let isTouch = matchMedia('(pointer: coarse)').matches;
+
+// ------------------------------------------------------------------ scene
+const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: !isTouch, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog('#6b4a8f', 35, 120);
+const camera = new THREE.PerspectiveCamera(72, 1, 0.08, 400);
+scene.add(new THREE.HemisphereLight('#c9d4ff', '#5a3a6e', 2.1));
+const moonLight = new THREE.DirectionalLight('#ffe2b8', 2.2);
+moonLight.position.set(30, 50, 20); scene.add(moonLight);
+
+const lam = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); scene.add(m); return m; };
+const bouncers = [];
+
+function buildScene() {
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 24, 16), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    vertexShader: 'varying vec3 p;void main(){p=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader: 'varying vec3 p;void main(){float h=clamp(p.y,0.,1.);vec3 c=mix(vec3(.93,.47,.42),vec3(.36,.2,.5),smoothstep(0.,.28,h));c=mix(c,vec3(.08,.05,.2),smoothstep(.2,.85,h));gl_FragColor=vec4(c,1.);}'
+  }));
+  scene.add(sky);
+  const stars = [];
+  for (let i = 0; i < 350; i++) { const a = Math.random() * 6.28, y = 0.25 + Math.random() * 0.75, r = Math.sqrt(1 - y * y); stars.push(Math.cos(a) * r * 280, y * 280, Math.sin(a) * r * 280); }
+  const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(stars, 3));
+  scene.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: '#fff3d6', size: 2, sizeAttenuation: false, fog: false })));
+  add(new THREE.SphereGeometry(16, 24, 16), new THREE.MeshBasicMaterial({ color: '#ffe9bf', fog: false }), 130, 120, 180);
+
+  // Ground, painted on a small canvas
+  const cv = document.createElement('canvas'); cv.width = cv.height = 512; const g = cv.getContext('2d');
+  g.fillStyle = '#4f9a78'; g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 900; i++) { g.fillStyle = pick(['#458c6e', '#5aa884', '#52a07b', '#3f8168']); g.beginPath(); g.ellipse(Math.random() * 512, Math.random() * 512, 4 + Math.random() * 16, 3 + Math.random() * 9, Math.random() * 3, 0, 7); g.fill(); }
+  g.strokeStyle = '#d9b98a'; g.lineWidth = 22; g.beginPath(); g.arc(256, 256, 118, 0, 7); g.stroke();
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  const ground = add(new THREE.CircleGeometry(ARENA + 1, 64), lam('#fff', { map: tex }), 0, 0, 0); ground.rotation.x = -Math.PI / 2;
+
+  // Rock rim
+  const rimGeo = new THREE.DodecahedronGeometry(1, 0), rim = new THREE.InstancedMesh(rimGeo, lam('#7b5c93', { flatShading: true }), 150), M = new THREE.Object3D();
+  for (let i = 0; i < 150; i++) {
+    const lvl = i % 2, a = i / 150 * Math.PI * 2;
+    M.position.set(Math.cos(a) * (ARENA + 2.2), lvl ? RIM_TOP - 2 : 1.4, Math.sin(a) * (ARENA + 2.2));
+    M.rotation.set(i, i * 2, i * 3); M.scale.setScalar(2.6 + (i * 7 % 5) * 0.22); M.updateMatrix(); rim.setMatrixAt(i, M.matrix);
+  }
+  scene.add(rim);
+
+  const stem = lam('#f3dcc0'), gill = lam('#d8a98f'), teal = lam('#2f9fa8'), coral = lam('#ff6b57', { emissive: '#6b1712' }), dot = lam('#fff1d0');
+  const rock = lam('#8d7198', { flatShading: true }), plank = lam('#c98f5a'), log = lam('#94603f'), block = lam('#6f7fc4');
+  const gems = ['#8ff0ff', '#ffa6e0', '#c6a5ff'].map(c => lam(c, { flatShading: true, emissive: c, emissiveIntensity: 0.25 }));
+  cyls.forEach((c, i) => {
+    const h = c.y1 - c.y0, y = c.y0 + h / 2;
+    if (c.kind === 'stem') add(new THREE.CylinderGeometry(c.r * 0.94, c.r, h - 0.3, 14), stem, c.x, y - 0.15, c.z);
+    if (c.kind === 'rock') add(new THREE.CylinderGeometry(c.r, c.r * 1.02, h, 9), rock, c.x, y, c.z);
+    if (c.kind === 'crystal') add(new THREE.CylinderGeometry(c.r * 0.82, c.r, h, 6), gems[i % 3], c.x, y, c.z).rotation.y = i;
+  });
+  // Mushroom tops: flat enough to run on, with a rounded lip
+  const capShape = [[0, 0], [0.9, 0], [0.97, -0.08], [1, -0.28], [0.95, -0.5], [0.8, -0.42], [0, -0.3]].map(p => new THREE.Vector2(p[0], p[1]));
+  for (const c of caps) {
+    const grp = new THREE.Group(); grp.position.set(c.x, c.y, c.z); scene.add(grp);
+    const prof = capShape.map(p => new THREE.Vector2(p.x * c.r, p.y * Math.min(2, c.r * 0.6))).reverse();
+    const top = new THREE.Mesh(new THREE.LatheGeometry(prof, 28), c.bouncy ? coral : teal); grp.add(top);
+    const under = new THREE.Mesh(new THREE.CircleGeometry(c.r * 0.82, 24), gill); under.rotation.x = Math.PI / 2; under.position.y = -0.52 * Math.min(2, c.r * 0.6); grp.add(under);
+    for (let k = 0; k < 7; k++) {
+      const a = k * 2.4, d = c.r * (0.25 + (k % 3) * 0.25), s = new THREE.Mesh(new THREE.CircleGeometry(c.r * (0.07 + (k % 2) * 0.05), 14), dot);
+      s.rotation.x = -Math.PI / 2; s.position.set(Math.cos(a) * d, 0.015, Math.sin(a) * d); grp.add(s);
+    }
+    if (c.bouncy) bouncers.push({ c, grp, t: 0 });
+  }
+  const mats = { plank, log, block };
+  for (const b of boxes) {
+    add(new THREE.BoxGeometry(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0), mats[b.kind], (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2);
+    if (b.kind === 'plank') for (let x = b.x0 + 1; x < b.x1; x += 1.25) add(new THREE.BoxGeometry(0.07, 0.03, b.z1 - b.z0), log, x, b.y1 + 0.01, (b.z0 + b.z1) / 2);
+  }
+  // Grass tufts and floating spores
+  const tuft = new THREE.InstancedMesh(new THREE.ConeGeometry(0.12, 0.6, 4), lam('#79c994'), 500);
+  for (let i = 0; i < 500; i++) { const a = Math.random() * 6.28, d = Math.sqrt(Math.random()) * 45; M.position.set(Math.cos(a) * d, 0.25, Math.sin(a) * d); M.rotation.set((Math.random() - .5) * .6, a, (Math.random() - .5) * .6); M.scale.setScalar(0.6 + Math.random()); M.updateMatrix(); tuft.setMatrixAt(i, M.matrix); }
+  scene.add(tuft);
+  const sp = []; for (let i = 0; i < 160; i++) sp.push((Math.random() - .5) * 85, 1 + Math.random() * 14, (Math.random() - .5) * 85);
+  const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+  const spores = new THREE.Points(pg, new THREE.PointsMaterial({ color: '#ffe59a', size: 0.14, transparent: true, opacity: 0.8 })); scene.add(spores);
+  return spores;
+}
+const spores = buildScene();
+
+// ------------------------------------------------------------------ characters
+class Coil extends THREE.Curve { getPoint(t, o = new THREE.Vector3()) { const a = t * Math.PI * 2 * 6; return o.set(Math.cos(a), Math.sin(a), t); } }
+const G = {
+  coil: new THREE.TubeGeometry(new Coil(), 72, 0.32, 5), body: new THREE.SphereGeometry(0.5, 20, 16), mitt: new THREE.SphereGeometry(0.21, 12, 10),
+  eye: new THREE.SphereGeometry(0.15, 12, 10), pupil: new THREE.SphereGeometry(0.075, 8, 8), foot: new THREE.SphereGeometry(0.17, 10, 8),
+  sprout: new THREE.CylinderGeometry(0.025, 0.04, 0.35, 6), bulb: new THREE.SphereGeometry(0.11, 10, 8), blob: new THREE.CircleGeometry(0.5, 18), belly: new THREE.SphereGeometry(0.4, 16, 12)
+};
+const MAT = { white: lam('#fff'), dark: lam('#251640'), blob: new THREE.MeshBasicMaterial({ color: '#130a26', transparent: true, opacity: 0.4, depthWrite: false }), steel: lam('#ffe3b0') };
+
+function label(text) {
+  const c = document.createElement('canvas'); c.width = 384; c.height = 48; const g = c.getContext('2d');
+  g.font = '600 28px "Trebuchet MS",sans-serif'; g.textAlign = 'center'; g.lineWidth = 6; g.strokeStyle = '#251640'; g.strokeText(text, 192, 34); g.fillStyle = '#fff6e6'; g.fillText(text, 192, 34);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: true, transparent: true })); s.scale.set(3.6, 0.45, 1); s.position.y = 1.45; return s;
+}
+const V = () => new THREE.Vector3(), tmp = V(), tmp2 = V();
+
+class Critter {
+  constructor(name, color, mine) {
+    this.base = new THREE.Color(COLORS[color]); this.phase = Math.random() * 6; this.it = false; this.speed = 0; this.squash = 0;
+    this.fur = lam(this.base); this.bulbMat = lam('#ffd15c');
+    this.root = new THREE.Group(); scene.add(this.root);
+    this.head = new THREE.Group(); this.root.add(this.head);
+    const put = (geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); this.head.add(m); return m; };
+    put(G.body, this.fur, 0, 0, 0, 1, 1.12, 0.95);
+    put(G.belly, lam('#fff1d8'), 0, -0.16, 0.16, 0.85, 0.85, 0.9);
+    for (const s of [-1, 1]) { put(G.eye, MAT.white, s * 0.17, 0.2, 0.38); put(G.pupil, MAT.dark, s * 0.16, 0.2, 0.5); put(G.foot, this.fur, s * 0.22, -0.52, 0.06, 1, 0.6, 1.3); }
+    put(G.sprout, MAT.dark, 0, 0.7, 0); this.bulb = put(G.bulb, this.bulbMat, 0, 0.9, 0);
+    this.arms = [-1, 1].map(side => {
+      const coil = new THREE.Mesh(G.coil, MAT.steel), mitt = new THREE.Mesh(G.mitt, this.fur); this.root.add(coil, mitt);
+      return { side, coil, mitt, at: new THREE.Vector3(side * 0.8, -0.4, 0.2) };
+    });
+    this.blob = new THREE.Mesh(G.blob, MAT.blob); this.blob.rotation.x = -Math.PI / 2; scene.add(this.blob);
+    if (!mine) { this.tag = label(name); this.root.add(this.tag); }
+  }
+  setIt(on) {
+    this.it = on; this.fur.color.set(on ? '#ffd15c' : this.base); this.fur.emissive.set(on ? '#c65a10' : '#000'); this.bulbMat.emissive.set(on ? '#ff5a2c' : '#000');
+  }
+  // state: climbing / grounded, wall direction for the hands while climbing
+  update(dt, x, y, z, yaw, climb, ground, firstPerson, pitch = 0) {
+    const r = this.root, vx = (x - r.position.x) / dt, vy = (y - r.position.y) / dt, vz = (z - r.position.z) / dt;
+    const sp = Math.min(16, Math.hypot(vx, climb ? vy : 0, vz)); this.speed += (sp - this.speed) * Math.min(1, dt * 10);
+    r.position.set(x, y, z);
+    r.rotation.y += Math.atan2(Math.sin(yaw - r.rotation.y), Math.cos(yaw - r.rotation.y)) * Math.min(1, dt * 16);
+    if (firstPerson) r.rotation.y = yaw;
+    this.phase += dt * (2 + this.speed * 1.15);
+    if (ground && !this.wasGround) this.squash = 1; this.wasGround = ground; this.squash = Math.max(0, this.squash - dt * 5);
+    const run = Math.min(1, this.speed / 5), sq = this.squash * 0.25;
+    this.head.visible = !firstPerson; this.blob.visible = true;
+    this.head.position.y = ground ? Math.abs(Math.sin(this.phase)) * 0.14 * run - sq * 0.4 : 0;
+    this.head.rotation.x = climb ? -0.25 : run * 0.22; this.head.rotation.z = Math.sin(this.phase) * 0.1 * run;
+    this.head.scale.set(1 + sq, 1 - sq + Math.sin(this.phase * 0.7) * 0.02, 1 + sq);
+    for (const a of this.arms) {
+      const p = this.phase + (a.side > 0 ? Math.PI : 0), s = Math.sin(p), c = Math.cos(p);
+      if (climb) tmp.set(a.side * 0.42, 0.35 + s * 0.4 * run + (firstPerson ? 0.35 : 0), firstPerson ? 0.75 : 0.5);
+      else if (ground) tmp.set(a.side * (0.72 - 0.1 * run), -0.42 + Math.max(0, s) * 0.55 * run, 0.12 + c * 0.75 * run);
+      else tmp.set(a.side * 0.95, 0.45 + s * 0.08, 0.25);
+      if (firstPerson && !climb) { tmp.y += 0.3; tmp.z += 0.95; tmp.x *= 0.85; }
+      a.at.lerp(tmp, Math.min(1, dt * 18)); a.mitt.position.copy(a.at);
+      a.coil.position.set(a.side * 0.42, firstPerson ? -0.2 : 0.02 + this.head.position.y, 0.05);
+      const len = Math.max(0.1, a.coil.position.distanceTo(a.at)); a.coil.scale.set(0.085, 0.085, len);
+      r.updateMatrixWorld(); a.coil.lookAt(tmp2.copy(a.at).applyMatrix4(r.matrixWorld));
+    }
+    let fy = 0; for (const c of caps) if (y - HALF > c.y - 0.2 && c.y > fy && (x - c.x) ** 2 + (z - c.z) ** 2 < c.r ** 2) fy = c.y;
+    for (const b of boxes) if (y - HALF > b.y1 - 0.2 && b.y1 > fy && x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1) fy = b.y1;
+    for (const c of cyls) if (y - HALF > c.y1 - 0.2 && c.y1 > fy && (x - c.x) ** 2 + (z - c.z) ** 2 < c.r ** 2) fy = c.y1;
+    this.blob.position.set(x, fy + 0.04, z); this.blob.scale.setScalar(Math.max(0.3, 1.2 - (y - fy) * 0.07));
+  }
+  remove() { scene.remove(this.root, this.blob); this.fur.dispose(); this.bulbMat.dispose(); if (this.tag) { this.tag.material.map.dispose(); this.tag.material.dispose(); } }
+}
+
+// ------------------------------------------------------------------ sound
+let ac, muted = store.get('mute') === '1';
+function wake() { try { ac ??= new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume(); } catch {} }
+function beep(f0, f1, t, type = 'sine', vol = 0.12, delay = 0) {
+  if (!ac || muted) return; const o = ac.createOscillator(), g = ac.createGain(), n = ac.currentTime + delay;
+  o.type = type; o.frequency.setValueAtTime(f0, n); o.frequency.exponentialRampToValueAtTime(f1, n + t); g.gain.setValueAtTime(vol, n); g.gain.exponentialRampToValueAtTime(0.001, n + t);
+  o.connect(g).connect(ac.destination); o.start(n); o.stop(n + t);
+}
+const sfx = { jump: () => beep(240, 520, 0.14), bounce: () => { beep(140, 900, 0.35, 'triangle', 0.18); beep(280, 1300, 0.3, 'sine', 0.06, 0.04); }, grab: () => beep(180, 120, 0.07, 'square', 0.05),
+  tag: () => { beep(700, 180, 0.3, 'sawtooth', 0.1); }, got: () => { beep(500, 900, 0.12, 'triangle', 0.16); beep(900, 1400, 0.16, 'triangle', 0.16, 0.1); }, round: () => [392, 523, 659].forEach((f, i) => beep(f, f, 0.18, 'triangle', 0.13, i * 0.13)) };
+
+// ------------------------------------------------------------------ game state
+const me = { id: 0, body: newBody(0, 1, 21), critter: null, yaw: 0, pitch: -0.15, first: store.get('first') === '1' };
+const others = new Map();            // id -> {critter, snaps[]}
+let roster = new Map(), playing = false, ws = null, session = null, snap = null, sendT = 0, retry = 0, retryTimer = 0, bigTimer = 0;
+const keys = new Set();
+const stick = { id: null, x: 0, y: 0, ox: 0, oy: 0 }, look = new Map();
+let jumpTap = false, grabTouch = false, grabMouse = false;
+
+function big(html, small = '', ms = 2200) { const b = $('big'); b.textContent = html; if (small) { const s = document.createElement('small'); s.textContent = small; b.append(s); } b.classList.add('on'); clearTimeout(bigTimer); bigTimer = setTimeout(() => b.classList.remove('on'), ms); }
+function feed(text) { const d = document.createElement('div'); d.textContent = text; $('feed').append(d); while ($('feed').children.length > 3) $('feed').firstChild.remove(); setTimeout(() => d.remove(), 4000); }
+const nameOf = id => id === me.id ? 'You' : roster.get(id)?.name || 'Someone';
+
+function connect(room) {
+  clearTimeout(retryTimer);
+  $('status').textContent = 'Connecting... a sleeping server can take about a minute to wake up.';
+  const sock = ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  sock.onopen = () => sock.send(JSON.stringify({ t: 'join', name: look1.name, color: look1.color, room }));
+  sock.onmessage = e => { if (ws === sock) onMsg(JSON.parse(e.data)); };
+  sock.onclose = () => {
+    if (ws !== sock) return; ws = null;
+    if (!session && retry > 20) { $('status').textContent = 'Could not reach the server. Check your internet and press Play again.'; retry = 0; return; }
+    if (session === 'refused') return;
+    retry++; if (playing) big('Reconnecting...', '', 60000);
+    retryTimer = setTimeout(() => connect(session ? session.room : room), Math.min(5000, 800 * retry));
+  };
+}
+
+function onMsg(m) {
+  if (m.t === 'no') {
+    // After a server restart our old room is gone, so fall back to a fresh one
+    if (playing) { const priv = session.isPrivate; const s = ws; ws = null; s.close(); connect(priv ? 'NEW' : ''); if (priv) feed('The room closed, so this is a new one. Share the new code.'); return; }
+    session = 'refused'; $('status').textContent = m.why; ws.close(); session = null; ws = null; return;
+  }
+  if (m.t === 'hi') {
+    session = { room: m.room, isPrivate: m.isPrivate }; retry = 0; me.id = m.id; me.body = newBody(...m.pos); me.yaw = Math.atan2(-m.pos[0], -m.pos[2]);
+    for (const o of others.values()) o.critter.remove(); others.clear();
+    me.critter?.remove(); me.critter = new Critter(look1.name, look1.color, true); roster = new Map();
+    $('btnCode').textContent = 'Room ' + m.room; playing = true; $('menu').hidden = true; $('hud').hidden = false; $('status').textContent = '';
+    showTouch(); resize(); announce(m.mode);
+  } else if (m.t === 'roster') {
+    roster = new Map(m.ps.map(([id, name, color, bot]) => [id, { name, color, bot }]));
+    for (const [id, o] of others) if (!roster.has(id)) { o.critter.remove(); others.delete(id); }
+    for (const [id, r] of roster) if (id !== me.id && !others.has(id)) others.set(id, { critter: new Critter(r.name + (r.bot ? ' (bot)' : ''), r.color, false), snaps: [] });
+  } else if (m.t === 'snap') {
+    snap = m; const now = performance.now();
+    for (const p of m.ps) {
+      const it = !!(p[5] & 1);
+      if (p[0] === me.id) { me.it = it; if (me.critter.it !== it) me.critter.setIt(it); continue; }
+      const o = others.get(p[0]); if (!o) continue;
+      o.snaps.push({ at: now, x: p[1], y: p[2], z: p[3], r: p[4], f: p[5] }); if (o.snaps.length > 12) o.snaps.shift();
+      if (o.critter.it !== it) o.critter.setIt(it); o.critter.root.visible = o.critter.blob.visible = !(p[5] & 8);
+    }
+    drawHud();
+  } else if (m.t === 'tp') { const b = me.body; [b.x, b.y, b.z] = m.p; b.vx = b.vy = b.vz = 0; }
+  else if (m.t === 'round') announce(m.mode);
+  else if (m.t === 'tag') {
+    if (m.who === me.id) { big("You're glowing!", m.by ? nameOf(m.by) + ' got you. Go tag someone!' : 'Go tag someone!'); sfx.tag(); navigator.vibrate?.(120); }
+    else if (m.by === me.id) { big('Got ' + nameOf(m.who) + '!', '+10 points', 1300); sfx.got(); navigator.vibrate?.(40); }
+    if (m.by) feed(`${nameOf(m.by)} tagged ${nameOf(m.who)}`);
+  } else if (m.t === 'end') {
+    const top = m.rank[0], place = m.rank.findIndex(r => r[0] === me.id) + 1;
+    big(top[0] === me.id ? 'You won the round!' : nameOf(top[0]) + ' wins!', `${top[1]} points. You finished number ${place}. Next round soon.`, 7000); sfx.round();
+  }
+}
+function announce(mode) {
+  if (mode === 'classic') big('Hot Glow', 'One player glows. Tag someone to pass it on.', 3500); else big('Glow Spread', 'Everyone tagged joins the glowing team. Last one out wins big.', 3500);
+  sfx.round();
+}
+let hudT = 0;
+function drawHud() {
+  const s = Math.max(0, snap.left); $('clock').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  $('mode').textContent = snap.phase === 'break' ? 'Next round' : snap.mode === 'classic' ? 'Hot Glow' : 'Glow Spread';
+  $('role').textContent = me.it ? 'CHASE' : 'RUN'; $('role').className = me.it ? 'it' : '';
+  if (performance.now() - hudT < 400) return; hudT = performance.now();
+  $('scores').replaceChildren(...[...snap.ps].sort((a, b) => b[6] - a[6]).map(p => {
+    const li = document.createElement('li'), i = document.createElement('i'), b = document.createElement('b'), r = roster.get(p[0]);
+    if (p[0] === me.id) li.className = 'me'; i.style.background = p[5] & 1 ? '#ffd15c' : COLORS[r?.color || 0]; b.textContent = p[6]; li.append(i, nameOf(p[0]), b); return li;
+  }));
+}
+
+// ------------------------------------------------------------------ controls
+const canvas = $('view');
+const turn = (dx, dy, k) => { me.yaw -= dx * k; me.pitch = Math.max(-1.35, Math.min(1.2, me.pitch - dy * k)); };
+addEventListener('keydown', e => {
+  if (!playing || e.target.tagName === 'INPUT') return;
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  if (e.repeat) return; keys.add(e.code);
+  if (e.code === 'Space') jumpTap = true; if (e.code === 'KeyV') toggleCam(); if (e.code === 'KeyM') toggleMute();
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => { keys.clear(); grabMouse = grabTouch = false; look.clear(); endStick(); });
+document.addEventListener('mousemove', e => { if (document.pointerLockElement === canvas) turn(e.movementX, e.movementY, 0.0024); });
+document.addEventListener('pointerlockchange', helpText);
+addEventListener('contextmenu', e => { if (playing) e.preventDefault(); });
+addEventListener('gesturestart', e => e.preventDefault());
+
+function showTouch() { $('touch').hidden = !isTouch; $('cross').hidden = isTouch || !me.first; helpText(); }
+function helpText() { const h = $('help'); h.hidden = isTouch || document.pointerLockElement === canvas; h.textContent = 'Click to play. WASD move, mouse look, Space jump, hold click or Shift to grab and climb, V view, Esc frees the mouse'; }
+
+canvas.addEventListener('pointerdown', e => {
+  if (!playing) return; wake();
+  if (e.pointerType === 'touch') {
+    if (!isTouch) { isTouch = true; showTouch(); }
+    canvas.setPointerCapture(e.pointerId);
+    if (e.clientX < innerWidth * 0.45 && stick.id === null) {
+      stick.id = e.pointerId; stick.ox = e.clientX; stick.oy = e.clientY;
+      Object.assign($('stick').style, { left: e.clientX - 60 + 'px', top: e.clientY - 60 + 'px', bottom: 'auto' });
+    } else look.set(e.pointerId, [e.clientX, e.clientY]);
+  } else {
+    if (isTouch) { isTouch = false; showTouch(); }
+    if (document.pointerLockElement === canvas) grabMouse = true;
+    else { look.set(e.pointerId, [e.clientX, e.clientY]); try { canvas.requestPointerLock()?.catch?.(() => {}); } catch {} }
+  }
+});
+addEventListener('pointermove', e => {
+  if (e.pointerId === stick.id) {
+    let x = (e.clientX - stick.ox) / 50, y = (e.clientY - stick.oy) / 50; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; }
+    stick.x = x; stick.y = y; $('stick').firstElementChild.style.transform = `translate(${x * 42}px,${y * 42}px)`;
+  } else if (look.has(e.pointerId) && document.pointerLockElement !== canvas) {
+    const l = look.get(e.pointerId); turn(e.clientX - l[0], e.clientY - l[1], 0.0062); look.set(e.pointerId, [e.clientX, e.clientY]);
+  }
+});
+function endStick() { stick.id = null; stick.x = stick.y = 0; $('stick').firstElementChild.style.transform = ''; $('stick').removeAttribute('style'); }
+for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, e => { if (e.pointerId === stick.id) endStick(); look.delete(e.pointerId); if (e.pointerType === 'mouse') grabMouse = false; });
+// The jump and grab buttons also turn the camera if you slide your thumb on them
+function touchButton(el, down, up) {
+  el.addEventListener('pointerdown', e => { e.preventDefault(); wake(); el.setPointerCapture(e.pointerId); el.classList.add('down'); look.set(e.pointerId, [e.clientX, e.clientY]); down(); });
+  for (const ev of ['pointerup', 'pointercancel']) el.addEventListener(ev, () => { el.classList.remove('down'); up(); });
+}
+touchButton($('tJump'), () => { jumpTap = true; }, () => {});
+touchButton($('tGrab'), () => { grabTouch = true; }, () => { grabTouch = false; });
+
+function toggleCam() { me.first = !me.first; store.set('first', me.first ? '1' : '0'); showTouch(); }
+function toggleMute() { muted = !muted; store.set('mute', muted ? '1' : '0'); $('btnMute').textContent = muted ? 'Sound off' : 'Sound on'; }
+$('btnMute').textContent = muted ? 'Sound off' : 'Sound on';
+$('btnCam').onclick = e => { toggleCam(); e.currentTarget.blur(); }; $('btnMute').onclick = e => { toggleMute(); e.currentTarget.blur(); };
+$('btnCode').onclick = async e => {
+  e.currentTarget.blur(); const link = `${location.origin}/?room=${session.room}`;
+  try { if (isTouch && navigator.share) await navigator.share({ title: 'SPROINGO', text: 'Play tag with me!', url: link }); else { await navigator.clipboard.writeText(link); feed('Invite link copied'); } }
+  catch (err) { if (err.name !== 'AbortError') feed('Tell friends the code: ' + session.room); }
+};
+
+// ------------------------------------------------------------------ menu
+const savedColor = Number(store.get('color')), savedName = store.get('name');
+const look1 = { name: savedName || `${pick(NAME_A)} ${pick(NAME_B)}`, color: savedColor >= 0 && savedColor < 8 ? savedColor : 0 };
+$('name').textContent = look1.name;
+$('dice').onclick = () => { look1.name = `${pick(NAME_A)} ${pick(NAME_B)}`; store.set('name', look1.name); $('name').textContent = look1.name; };
+let demo = new Critter('', look1.color, true);
+COLORS.forEach((c, i) => {
+  const b = document.createElement('button'); b.style.background = c; b.setAttribute('aria-label', 'Color ' + (i + 1)); b.setAttribute('aria-pressed', i === look1.color);
+  b.onclick = () => { look1.color = i; store.set('color', i); [...$('colors').children].forEach((x, k) => x.setAttribute('aria-pressed', k === i)); demo.remove(); demo = new Critter('', i, true); };
+  $('colors').append(b);
+});
+function start(room) { wake(); store.set('name', look1.name); session = null; retry = 0; if (ws) { const s = ws; ws = null; s.close(); } connect(room); }
+$('play').onclick = () => start('');
+$('make').onclick = () => start('NEW');
+$('joinForm').onsubmit = e => { e.preventDefault(); const c = $('code').value.trim().toUpperCase(); if (c.length === 4) { $('code').blur(); start(c); } else $('status').textContent = 'Room codes are 4 letters.'; };
+const invited = new URLSearchParams(location.search).get('room');
+if (invited && /^[a-z]{4}$/i.test(invited)) { $('code').value = invited.toUpperCase(); $('play').textContent = 'Join room ' + invited.toUpperCase(); $('play').onclick = () => start(invited); }
+
+// ------------------------------------------------------------------ main loop
+function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = w < h ? 84 : 72; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+const STEP = 1 / 60; let last = performance.now(), acc = 0, camDist = 4.6;
+const prev = { x: 0, y: 0, z: 0 };
+
+function control() {
+  const k = c => keys.has(c) ? 1 : 0;
+  const side = stick.x + k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft'), fwd = -stick.y + k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown');
+  const s = Math.sin(me.yaw), c = Math.cos(me.yaw);
+  const inp = { mx: s * fwd - c * side, mz: c * fwd + s * side, jump: jumpTap, grab: grabMouse || grabTouch || keys.has('ShiftLeft') || keys.has('ShiftRight') };
+  jumpTap = false; return inp;
+}
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000)); last = now;
+  spores.position.y = Math.sin(now / 2500) * 0.8;
+  for (const b of bouncers) { b.t = Math.max(0, b.t - dt * 2.5); b.grp.scale.y = 1 - Math.sin(b.t * 12) * b.t * 0.5; }
+  if (!playing) {
+    const t = now / 1000; demo.update(dt, 0, 9 + HALF + Math.abs(Math.sin(t * 3)) * 0.35, 0, 0.35 + Math.sin(t * .7) * 0.4, false, Math.abs(Math.sin(t * 3)) < 0.15, false);
+    const wide = innerWidth > 760; camera.position.set(wide ? 1.4 : 0, 10.1, 4.2); camera.lookAt(wide ? -1.1 : 0, wide ? 9.8 : 9.2, 0);
+    renderer.render(scene, camera); return;
+  }
+  demo.root.visible = demo.blob.visible = false;
+  const b = me.body; acc += dt;
+  while (acc >= STEP) {
+    acc -= STEP; prev.x = b.x; prev.y = b.y; prev.z = b.z; step(b, control(), STEP);
+    if (b.event) { sfx[b.event]?.(); if (b.event === 'bounce') { let n = null, d = 9; for (const q of bouncers) { const e = Math.hypot(q.c.x - b.x, q.c.z - b.z); if (e < d) { d = e; n = q; } } if (n) n.t = 1; } }
+  }
+  const f = acc / STEP, x = prev.x + (b.x - prev.x) * f, y = prev.y + (b.y - prev.y) * f, z = prev.z + (b.z - prev.z) * f;
+  // Face the wall while climbing, otherwise face where you look
+  const face = b.cling && !me.first ? Math.atan2(-b.cling.nx, -b.cling.nz) : me.yaw;
+  me.critter.update(dt, x, y, z, face, !!b.cling, b.ground, me.first);
+
+  sendT += dt;
+  if (sendT > 0.05 && ws?.readyState === 1) { sendT = 0; ws.send(JSON.stringify({ t: 'm', p: [+b.x.toFixed(2), +b.y.toFixed(2), +b.z.toFixed(2)], r: +(face % (Math.PI * 2)).toFixed(2), f: (b.cling ? 2 : 0) | (b.ground ? 4 : 0) })); }
+
+  // Draw other players slightly in the past so their movement stays smooth
+  const at = now - 120; let near = 99;
+  for (const o of others.values()) {
+    const s = o.snaps; if (!s.length) continue; let i = s.length - 1; while (i > 0 && s[i].at > at) i--;
+    const p = s[i], q = s[Math.min(i + 1, s.length - 1)], k = q.at > p.at ? Math.max(0, Math.min(1, (at - p.at) / (q.at - p.at))) : 0;
+    const ox = p.x + (q.x - p.x) * k, oy = p.y + (q.y - p.y) * k, oz = p.z + (q.z - p.z) * k;
+    if (o.critter.root.visible) { o.critter.update(dt, ox, oy, oz, q.r, !!(q.f & 2), !!(q.f & 4), false); if (o.critter.it && !me.it) near = Math.min(near, Math.hypot(ox - x, oy - y, oz - z)); }
+  }
+  $('danger').style.opacity = snap?.phase === 'play' ? Math.max(0, 1 - near / 11) * 0.8 : 0;
+
+  // Camera
+  const cp = Math.cos(me.pitch), dx = Math.sin(me.yaw) * cp, dy = Math.sin(me.pitch), dz = Math.cos(me.yaw) * cp;
+  if (me.first) camera.position.set(x, y + 0.45, z);
+  else {
+    let d = 0.3; const cy = y + 0.95; while (d < 4.8 && !solidAt(x - dx * d, cy - dy * d, z - dz * d, !!b.cling)) d += 0.15;
+    d = Math.max(0.5, d - 0.25); camDist = d < camDist ? d : camDist + (d - camDist) * Math.min(1, dt * 6);
+    camera.position.set(x - dx * camDist, cy - dy * camDist, z - dz * camDist); me.critter.root.visible = camDist > 0.9;
+  }
+  if (me.first) me.critter.root.visible = true;
+  camera.lookAt(camera.position.x + dx, camera.position.y + dy, camera.position.z + dz);
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(frame);
+if (location.hostname === 'localhost') window.__sproingo = { me, others, get snap() { return snap; }, renderer };

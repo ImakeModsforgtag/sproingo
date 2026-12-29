@@ -1,0 +1,247 @@
+// SPROINGO server: hands out the web page, runs the rooms, decides who got tagged.
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { newBody, spawnPoint, step, findWall, ARENA, HALF } from './public/world.js';
+
+// ---- Settings you can change ----
+const PORT = process.env.PORT || 3000;
+const ROUND_SECONDS = Number(process.env.ROUND_SECONDS) || 120;
+const BREAK_SECONDS = 8;
+const FILL_TO = 5;             // bots join until a room has this many
+const ROOM_MAX = 10;           // most real players in one room
+const TAG_REACH = 1.9;
+const MAX_ROOMS = 60;
+const TICK = 20;               // updates per second
+
+const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml' };
+
+const server = http.createServer(async (req, res) => {
+  let url;
+  try { url = decodeURIComponent(req.url.split('?')[0]); } catch { res.writeHead(400).end(); return; }
+  if (url === '/healthz') { res.writeHead(200).end('ok'); return; }
+  const file = path.join(PUBLIC, url === '/' ? 'index.html' : url);
+  if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403).end(); return; }
+  try {
+    const data = await readFile(file);
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(data);
+  } catch { res.writeHead(404).end('Not found'); }
+});
+
+// Names are built from two lists, so nobody can type anything rude.
+const NAME_A = ['Bouncy', 'Zippy', 'Wobbly', 'Sneaky', 'Turbo', 'Fuzzy', 'Mighty', 'Loopy', 'Cosmic', 'Sleepy', 'Jumpy', 'Silly'];
+const NAME_B = ['Noodle', 'Pickle', 'Waffle', 'Button', 'Biscuit', 'Comet', 'Pebble', 'Muffin', 'Rocket', 'Sprout', 'Nugget', 'Turnip'];
+const rand = n => Math.floor(Math.random() * n);
+const cleanName = n => {
+  const [a, b, extra] = String(n).split(' ');
+  return !extra && NAME_A.includes(a) && NAME_B.includes(b) ? `${a} ${b}` : `${NAME_A[rand(12)]} ${NAME_B[rand(12)]}`;
+};
+
+const rooms = new Map();
+let nextId = 1;
+
+class Room {
+  constructor(code, isPrivate) {
+    this.code = code; this.isPrivate = isPrivate;
+    this.players = new Map();
+    this.mode = 'spread'; this.phase = 'break'; this.left = 0; this.tick = 0;
+    this.startRound();
+  }
+  humans() { return [...this.players.values()].filter(p => !p.bot); }
+  send(msg) { const m = JSON.stringify(msg); for (const p of this.players.values()) if (p.ws?.readyState === 1) p.ws.send(m); }
+
+  add(p) {
+    this.players.set(p.id, p);
+    this.balanceBots();
+    this.sendRoster();
+  }
+  remove(p) {
+    this.players.delete(p.id);
+    if (!this.humans().length) { rooms.delete(this.code); return; }
+    this.balanceBots(); this.ensureIt(); this.sendRoster();
+  }
+  balanceBots() {
+    const bots = [...this.players.values()].filter(p => p.bot);
+    let extra = this.players.size - FILL_TO;
+    for (const b of bots) { if (extra-- <= 0) break; this.players.delete(b.id); }
+    while (this.players.size < FILL_TO) {
+      const b = makePlayer(null, cleanName(''), rand(8), true);
+      this.players.set(b.id, b);
+    }
+    this.ensureIt();
+  }
+  sendRoster() {
+    this.send({ t: 'roster', ps: [...this.players.values()].map(p => [p.id, p.name, p.color, p.bot ? 1 : 0]) });
+  }
+  // Somebody present must always be It
+  ensureIt() {
+    if (this.phase !== 'play') return;
+    const all = [...this.players.values()], now = Date.now();
+    if (all.some(p => p.it && !p.away)) return;
+    if (this.mode === 'classic') all.forEach(p => p.it = false);
+    const free = all.filter(p => !p.away);
+    if (free.length) this.makeIt(free[rand(free.length)], null, now);
+  }
+  makeIt(p, by, now) {
+    p.it = true; p.freezeTag = now + 1500; p.lastBy = by ? by.id : 0;
+    this.send({ t: 'tag', who: p.id, by: by ? by.id : 0 });
+  }
+  startRound() {
+    this.mode = this.mode === 'classic' ? 'spread' : 'classic';
+    this.phase = 'play'; this.left = ROUND_SECONDS;
+    for (const p of this.players.values()) { p.it = false; p.score = 0; p.tags = 0; }
+    this.send({ t: 'round', mode: this.mode });
+    this.ensureIt();
+  }
+  endRound() {
+    this.phase = 'break'; this.left = BREAK_SECONDS;
+    const rank = [...this.players.values()].sort((a, b) => b.score - a.score);
+    this.send({ t: 'end', mode: this.mode, rank: rank.map(p => [p.id, Math.round(p.score)]) });
+  }
+  update(dt) {
+    const now = Date.now(), all = [...this.players.values()];
+    this.left -= dt;
+    if (this.phase === 'break') { if (this.left <= 0) this.startRound(); }
+    else {
+      for (const p of all) {
+        const away = !p.bot && now - p.lastMove > 5000;   // phone locked or tab hidden
+        if (away !== p.away) { p.away = away; this.ensureIt(); }
+        if (!p.it && !p.away) p.score += dt;              // 1 point per second untagged
+      }
+      this.checkTags(all, now);
+      const present = all.filter(p => !p.away);
+      if (this.left <= 0 || (this.mode === 'spread' && present.every(p => p.it))) this.endRound();
+    }
+    for (const p of all) if (p.bot) botThink(p, this, dt);
+    this.send({
+      t: 'snap', left: Math.max(0, Math.ceil(this.left)), phase: this.phase, mode: this.mode,
+      ps: all.map(p => [p.id, +p.b.x.toFixed(2), +p.b.y.toFixed(2), +p.b.z.toFixed(2), +p.yaw.toFixed(2),
+        (p.it ? 1 : 0) | (p.climb ? 2 : 0) | (p.ground ? 4 : 0) | (p.away ? 8 : 0), Math.round(p.score)])
+    });
+  }
+  checkTags(all, now) {
+    for (const a of all) {
+      if (!a.it || a.away || now < a.freezeTag) continue;
+      for (const b of all) {
+        if (b.it || b.away || (this.mode === 'classic' && a.lastBy === b.id && now < a.freezeTag + 1500)) continue;
+        if (Math.hypot(a.b.x - b.b.x, a.b.y - b.b.y, a.b.z - b.b.z) > TAG_REACH) continue;
+        a.score += 10; a.tags++;
+        if (this.mode === 'classic') a.it = false;
+        this.makeIt(b, a, now);
+        if (this.mode === 'classic') return;
+      }
+    }
+  }
+}
+
+function makePlayer(ws, name, color, bot) {
+  const [x, y, z] = spawnPoint();
+  return { id: nextId++, ws, name, color, bot, b: newBody(x, y, z), yaw: 0, it: false, score: 0, tags: 0,
+    freezeTag: 0, lastBy: 0, away: false, climb: false, ground: true, lastMove: Date.now(), budget: 40, budgetAt: Date.now(),
+    ai: { wx: 0, wz: 0, wanderT: 0, stuck: 0, side: 1, sideT: 0, skill: 0.78 + Math.random() * 0.14 } };
+}
+
+// ---- Bots use the same movement code as players ----
+function botThink(p, room, dt) {
+  const s = p.b, ai = p.ai;
+  let mx = 0, mz = 0, jump = false, grab = false, near = null, best = 1e9;
+  for (const o of room.players.values()) {
+    if (o === p || o.away || o.it === p.it) continue;
+    const d = Math.hypot(o.b.x - s.x, (o.b.y - s.y) * 1.5, o.b.z - s.z);
+    if (d < best) { best = d; near = o; }
+  }
+  const chasing = p.it && near && room.phase === 'play';
+  if (chasing) { mx = near.b.x - s.x; mz = near.b.z - s.z; }
+  else if (!p.it && near && best < 13 && room.phase === 'play') {
+    mx = s.x - near.b.x; mz = s.z - near.b.z;
+    const r = Math.hypot(s.x, s.z);
+    if (r > ARENA - 9) { const k = (r - ARENA + 9) / 5; mx = mx / best - s.x / r * k; mz = mz / best - s.z / r * k; }
+  } else {
+    ai.wanderT -= dt;
+    if (ai.wanderT <= 0) { ai.wanderT = 2 + Math.random() * 3; const a = Math.random() * 6.28, d = Math.random() * 34; ai.wx = Math.cos(a) * d; ai.wz = Math.sin(a) * d; }
+    mx = ai.wx - s.x; mz = ai.wz - s.z;
+  }
+  const len = Math.hypot(mx, mz) || 1;
+  if (len > 1 || !chasing) { mx /= len; mz /= len; }
+  if (ai.sideT > 0) { ai.sideT -= dt; const t = mx; mx = mx * 0.3 - mz * ai.side; mz = mz * 0.3 + t * ai.side; }
+
+  const above = chasing && near.b.y > s.y + 1.2;
+  const wall = findWall(s, 0.5);
+  const blocked = wall && -(mx * wall.nx + mz * wall.nz) > 0.4;
+  if (blocked && (above || (!p.it && best < 9)) && wall.top !== 99) grab = true;
+  else if (blocked && s.ground) { if (wall.top - s.y < 1.4) jump = true; else if (ai.sideT <= 0) { ai.sideT = 0.6; ai.side = Math.random() < 0.5 ? 1 : -1; } }
+  if (s.ground && Math.random() < dt * (chasing ? 0.5 : 0.35)) jump = true;
+
+  const ox = s.x, oy = s.y, oz = s.z;
+  const skill = s.cling ? 1 : ai.skill;
+  step(s, { mx, mz, jump, grab, speed: skill }, dt / 2);
+  step(s, { mx, mz, jump: false, grab, speed: skill }, dt / 2);
+  ai.stuck = Math.hypot(s.x - ox, s.y - oy, s.z - oz) < 0.03 && !(chasing && len < 1) ? ai.stuck + dt : 0;
+  if (ai.stuck > 0.5) { ai.stuck = 0; ai.sideT = 0.8; ai.side *= -1; ai.wanderT = 0; }
+  if (Math.hypot(mx, mz) > 0.1) p.yaw = Math.atan2(mx, mz);
+  p.climb = !!s.cling; p.ground = s.ground;
+}
+
+// ---- Connections ----
+const wss = new WebSocketServer({ server, maxPayload: 1024 });
+const CODE = 'ABCDEFGHJKMNPQRSTUVWXYZ';
+function newCode() { let c; do { c = Array.from({ length: 4 }, () => CODE[rand(CODE.length)]).join(''); } while (rooms.has(c)); return c; }
+
+function findRoom(want) {
+  const code = String(want || '').toUpperCase();
+  if (code === 'NEW') return rooms.size < MAX_ROOMS ? openRoom(newCode(), true) : 'The server is full. Try again soon.';
+  if (code) {
+    const r = rooms.get(code);
+    if (!r) return `Room ${code.replace(/[^A-Z]/g, '').slice(0, 4)} was not found. Check the code, or make a new room.`;
+    return r.humans().length < ROOM_MAX ? r : 'That room is full.';
+  }
+  for (const r of rooms.values()) if (!r.isPrivate && r.humans().length < ROOM_MAX) return r;
+  return rooms.size < MAX_ROOMS ? openRoom(newCode(), false) : 'The server is full. Try again soon.';
+}
+function openRoom(code, priv) { const r = new Room(code, priv); rooms.set(code, r); return r; }
+
+wss.on('connection', ws => {
+  let me = null, room = null, count = 0, windowAt = Date.now();
+  ws.alive = true;
+  ws.on('pong', () => { ws.alive = true; });
+  ws.on('error', () => {});
+  ws.on('message', raw => {
+    const now = Date.now();
+    if (now - windowAt > 1000) { windowAt = now; count = 0; }
+    if (++count > 90) return;
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (!m || typeof m !== 'object') return;
+
+    if (m.t === 'join' && !me) {
+      const r = findRoom(m.room);
+      if (typeof r === 'string') { ws.send(JSON.stringify({ t: 'no', why: r })); return; }
+      room = r;
+      me = makePlayer(ws, cleanName(m.name), Math.abs(Math.trunc(Number(m.color) || 0)) % 8, false);
+      ws.send(JSON.stringify({ t: 'hi', id: me.id, room: r.code, isPrivate: r.isPrivate, pos: [me.b.x, me.b.y, me.b.z], mode: r.mode }));
+      r.add(me);
+    } else if (m.t === 'm' && me) {
+      const p = m.p;
+      if (!Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite) || !Number.isFinite(m.r)) return;
+      // Movement allowance: stops teleport cheats but forgives laggy phones
+      me.budget = Math.min(60, me.budget + (now - me.budgetAt) / 1000 * 40); me.budgetAt = now;
+      const d = Math.hypot(p[0] - me.b.x, p[1] - me.b.y, p[2] - me.b.z);
+      const ok = d <= me.budget && Math.hypot(p[0], p[2]) < ARENA + 0.5 && p[1] > HALF - 0.3 && p[1] < 40;
+      me.lastMove = now;
+      if (!ok) { ws.send(JSON.stringify({ t: 'tp', p: [me.b.x, me.b.y, me.b.z] })); return; }
+      me.budget -= d;
+      [me.b.x, me.b.y, me.b.z] = p;
+      me.yaw = m.r % (Math.PI * 2); me.climb = !!(m.f & 2); me.ground = !!(m.f & 4);
+    }
+  });
+  ws.on('close', () => { if (me) room.remove(me); me = null; });
+});
+
+setInterval(() => { for (const r of rooms.values()) r.update(1 / TICK); }, 1000 / TICK);
+setInterval(() => { for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); } }, 15000);
+
+server.listen(PORT, '0.0.0.0', () => console.log(`SPROINGO is running. Open http://localhost:${PORT}`));

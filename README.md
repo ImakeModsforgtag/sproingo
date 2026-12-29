@@ -1,0 +1,67 @@
+# SPROINGO
+
+Springy multiplayer tag for phones and PC. One Node.js server, no database, no build step.
+
+## Run it on your PC
+
+1. Install Node.js 20 or newer from https://nodejs.org
+2. Press the Windows key, type `cmd`, press Enter, then run:
+
+```
+cd /d "%USERPROFILE%\Downloads"
+tar -xf sproingo.zip
+cd sproingo
+npm install
+npm start
+```
+
+3. Open http://localhost:3000. Open a second tab to test multiplayer. Press Ctrl+C to stop.
+
+To try a phone on the same Wi-Fi, run `ipconfig`, find your IPv4 address, and open `http://THAT-ADDRESS:3000` on the phone.
+
+## Put it on Render
+
+1. On GitHub, make a new empty repository named `sproingo`.
+2. Open a new Command Prompt and run this, with your own GitHub name in the link:
+
+```
+cd /d "%USERPROFILE%\Downloads\sproingo"
+git init
+git add .
+git commit -m "First version of SPROINGO"
+git branch -M main
+git remote add origin https://github.com/YOUR-NAME/sproingo.git
+git push -u origin main
+```
+
+3. On Render, choose New, then Blueprint, and pick the repository. `render.yaml` fills in the settings.
+   To do it by hand, choose Web Service with build command `npm install` and start command `npm start`.
+4. Share the onrender.com link Render gives you.
+
+Keep it at one instance, because rooms live in that server's memory.
+
+## Controls
+
+| | PC | Phone |
+|---|---|---|
+| Move | WASD or arrows | Left thumb |
+| Look | Mouse | Drag the right side |
+| Jump | Space | JUMP |
+| Grab and climb | Hold left click or Shift, push into the wall | Hold GRAB, push into the wall |
+| Kick off a wall | Space while climbing | JUMP while climbing |
+| Change view | V | View |
+
+Jump again right as you land to build up speed. Red mushrooms launch you.
+
+## Modes (they take turns)
+
+* **Hot Glow:** one player glows. Tag someone to pass it on.
+* **Glow Spread:** everyone tagged joins the glowing team.
+
+You earn 1 point for every second you are not glowing, and 10 for each tag.
+
+## Easy things to change
+
+* `public/world.js`: `TUNE` has speed, jump and gravity. `buildMap` has the map.
+* `server.js`: round length, number of bots and room size are at the top.
+* `public/game.js`: `Critter` is the character.
